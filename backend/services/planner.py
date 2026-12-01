@@ -1,9 +1,10 @@
 """Planner service: all business rules. Every change follows the same order:
-validate, write to the database, then update memory, then record undo."""
+validate, write to the database, then update memory, then record undo and activity."""
 import threading
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 
+from backend.algorithms.counter import Counter
 from backend.algorithms.searching import date_range, keyword_search, linear_search
 from backend.algorithms.sorting import multi_sort
 from backend.models.task import EDITABLE_FIELDS, Task, normalize_subject
@@ -19,6 +20,10 @@ _SORT_KEYS = (
     ("subject", lambda t: t.subject_key),
     ("est_hours", lambda t: t.est_hours),
 )
+
+SAMPLE_SUBJECTS = ("Mathematics", "Physics", "Data Structures", "English", "Chemistry")
+SAMPLE_TOPICS = ("Revise notes", "Practice problems", "Read chapter", "Write summary")
+MAX_SAMPLE_TASKS = 50
 
 
 class NothingToUndoError(LookupError):
@@ -64,9 +69,10 @@ class PlannerService:
     """Business logic for all users. Public methods return copies of tasks, never
     the live objects, so callers cannot corrupt the indexes."""
 
-    def __init__(self, repository, today=date.today):
+    def __init__(self, repository, today=date.today, now=None):
         self._repo = repository
         self._today = today
+        self._now = now or (lambda: datetime.now(timezone.utc))
         self._workspaces = HashTable()              # user_id -> Workspace
         self._registry_lock = threading.Lock()
 
@@ -103,6 +109,16 @@ class PlannerService:
         workspace.undo_stack.push(record)
         workspace.redo_stack.clear()                # a new action ends the redo chain
 
+    def _log(self, workspace, action, task_id, title):
+        workspace.log({"when": self._now().replace(microsecond=0).isoformat(),
+                       "action": action, "task_id": task_id, "title": title})
+
+    @staticmethod
+    def _note(workspace, name, counter, results):
+        """Remember the work done by the latest sort or search (for the Inspector)."""
+        workspace.last_operation = {"name": name, "comparisons": counter.comparisons,
+                                    "results": results, "total_tasks": len(workspace)}
+
     # ----- changes ----------------------------------------------------------
 
     def add_task(self, user_id, title, subject, deadline, priority, est_hours,
@@ -115,6 +131,7 @@ class PlannerService:
             self._repo.insert(task)                 # assigns task.id
             workspace.add(task)
             self._record(workspace, UndoRecord("add", task.id, None, task.copy()))
+            self._log(workspace, "add", task.id, task.title)
             return task.copy()
 
     def edit_task(self, user_id, task_id, /, **changes):
@@ -135,6 +152,7 @@ class PlannerService:
             self._repo.update(candidate)
             workspace.update_task(live, changes)
             self._record(workspace, UndoRecord(action, task_id, before, live.copy()))
+            self._log(workspace, action, task_id, live.title)
             return live.copy()
 
     def delete_task(self, user_id, task_id):
@@ -145,6 +163,7 @@ class PlannerService:
             self._repo.delete(task_id, user_id)
             workspace.remove(task_id)
             self._record(workspace, UndoRecord("delete", task_id, before, None))
+            self._log(workspace, "delete", task_id, before.title)
             return before
 
     def undo(self, user_id):
@@ -156,6 +175,8 @@ class PlannerService:
             self._transition(workspace, record, undo=True)
             workspace.undo_stack.pop()
             workspace.redo_stack.push(record)
+            self._log(workspace, f"undo {record.action}", record.task_id,
+                      self._title_of(record))
             return record.copy()
 
     def redo(self, user_id):
@@ -167,7 +188,14 @@ class PlannerService:
             self._transition(workspace, record, undo=False)
             workspace.redo_stack.pop()
             workspace.undo_stack.push(record)
+            self._log(workspace, f"redo {record.action}", record.task_id,
+                      self._title_of(record))
             return record.copy()
+
+    @staticmethod
+    def _title_of(record):
+        shown = record.before if record.before is not None else record.after
+        return shown.title
 
     def _transition(self, workspace, record, undo):
         """Move a task to the record's before-state (undo) or after-state (redo).
@@ -186,6 +214,28 @@ class PlannerService:
             self._repo.update(target)
             workspace.update_task(
                 live, {name: getattr(target, name) for name in EDITABLE_FIELDS})
+
+    def add_sample_tasks(self, user_id, count=20):
+        """Add deterministic sample tasks for demonstrations; some are already overdue
+        and several share deadlines. Clears undo, redo and activity history afterwards
+        and logs one 'seed' entry. Raises ValueError for an invalid count."""
+        if (isinstance(count, bool) or not isinstance(count, int)
+                or not 1 <= count <= MAX_SAMPLE_TASKS):
+            raise ValueError(f"count must be a whole number from 1 to {MAX_SAMPLE_TASKS}")
+        today = self._today()
+        created = []
+        for i in range(count):
+            created.append(self.add_task(
+                user_id,
+                title=f"{SAMPLE_TOPICS[i % len(SAMPLE_TOPICS)]} {i + 1}",
+                subject=SAMPLE_SUBJECTS[i % len(SAMPLE_SUBJECTS)],
+                deadline=today + timedelta(days=(i * 3) % 21 - 4),
+                priority=i % 5 + 1,
+                est_hours=1 + (i % 4) * 0.5))
+        with self._locked(user_id) as workspace:
+            workspace.clear_history()
+            self._log(workspace, "seed", None, f"{count} sample tasks")
+        return created
 
     # ----- queries ----------------------------------------------------------
 
@@ -206,13 +256,18 @@ class PlannerService:
                 items = workspace.tasks_in_subject(normalize_subject(subject))
                 if items is None:
                     return []
-            ranked = multi_sort(items, criteria)
+            counter = Counter()
+            ranked = multi_sort(items, criteria, counter)
+            self._note(workspace, "merge sort" if criteria else "list (no sorting)",
+                       counter, len(ranked))
             return [ranked[i].copy() for i in range(len(ranked))]
 
     def search(self, user_id, query):
         """Keyword search in title or subject, ignoring case. ValueError if blank."""
         with self._locked(user_id) as workspace:
-            found = keyword_search(workspace.all_tasks(), query)
+            counter = Counter()
+            found = keyword_search(workspace.all_tasks(), query, counter)
+            self._note(workspace, "keyword search (linear)", counter, len(found))
             return [found[i].copy() for i in range(len(found))]
 
     def due_between(self, user_id, start, end):
@@ -220,8 +275,10 @@ class PlannerService:
         _require_plain_date(start, "start")
         _require_plain_date(end, "end")
         with self._locked(user_id) as workspace:
+            counter = Counter()
             found = date_range(workspace.deadline_sorted(), start, end,
-                               key=lambda t: t.deadline)
+                               key=lambda t: t.deadline, counter=counter)
+            self._note(workspace, "date range (binary search)", counter, len(found))
             return [found[i].copy() for i in range(len(found))]
 
     def study_next(self, user_id, n=5):
@@ -229,7 +286,21 @@ class PlannerService:
         if isinstance(n, bool) or not isinstance(n, int) or n < 1:
             raise ValueError("n must be a positive whole number")
         with self._locked(user_id) as workspace:
-            pending = linear_search(workspace.all_tasks(), lambda t: t.status == "pending")
+            counter = Counter()
+            pending = linear_search(workspace.all_tasks(),
+                                    lambda t: t.status == "pending", counter)
             ranked = multi_sort(pending, [(_sort_key("deadline"), False),
-                                          (_sort_key("priority"), True)])
-            return [ranked[i].copy() for i in range(min(n, len(ranked)))]
+                                          (_sort_key("priority"), True)], counter)
+            shown = min(n, len(ranked))
+            self._note(workspace, "study next (filter + merge sort)", counter, shown)
+            return [ranked[i].copy() for i in range(shown)]
+
+    def activity(self, user_id):
+        """Recent actions, newest first (at most 20). Returns copies."""
+        with self._locked(user_id) as workspace:
+            return [dict(entry) for entry in workspace.activity]
+
+    def inspect(self, user_id):
+        """Live state of this user's data structures, for the DSA Inspector."""
+        with self._locked(user_id) as workspace:
+            return workspace.inspect()

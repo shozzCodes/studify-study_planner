@@ -1,12 +1,15 @@
 """One user's in-memory working set: master array, ID index, subject index,
-deadline-sorted view, and the undo/redo stacks. No database code here."""
+deadline-sorted view, undo/redo stacks and activity log. No database code here."""
 import threading
 
 from backend.algorithms.searching import lower_bound
 from backend.algorithms.sorting import merge_sort
 from backend.structures.dynamic_array import DynamicArray
 from backend.structures.hash_table import HashTable
+from backend.structures.linked_list import SinglyLinkedList
 from backend.structures.stack import Stack
+
+MAX_ACTIVITY = 20
 
 
 def _index_of(array, task):
@@ -15,6 +18,11 @@ def _index_of(array, task):
         if array[i] is task:
             return i
     raise ValueError("task is not in the array")
+
+
+def _summarize(record):
+    shown = record.before if record.before is not None else record.after
+    return {"action": record.action, "task_id": record.task_id, "title": shown.title}
 
 
 class Workspace:
@@ -31,6 +39,8 @@ class Workspace:
         self.lock = threading.Lock()
         self.undo_stack = Stack()
         self.redo_stack = Stack()
+        self.activity = SinglyLinkedList()      # newest entry first
+        self.last_operation = None              # work done by the latest sort/search
         self._tasks = DynamicArray()
         self._by_id = HashTable()
         self._by_subject = HashTable()          # subject_key -> DynamicArray of tasks
@@ -94,6 +104,32 @@ class Workspace:
             self._bucket_remove(old_key, task)
             self._bucket_add(new_key, task)
         self._deadline_view = None
+
+    def log(self, entry):
+        """Record an activity entry at the front; drop the oldest beyond the cap."""
+        self.activity.push_front(entry)
+        if len(self.activity) > MAX_ACTIVITY:
+            self.activity.pop_last()
+
+    def clear_history(self):
+        """Forget undo, redo and activity history (tasks are untouched)."""
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.activity = SinglyLinkedList()
+
+    def inspect(self):
+        """Live internal state for the DSA Inspector. Returns new objects only."""
+        return {
+            "array": {"size": len(self._tasks), "capacity": self._tasks.capacity,
+                      "resize_count": self._tasks.resize_count},
+            "id_index": {**self._by_id.stats(), "buckets": self._by_id.bucket_snapshot()},
+            "subject_index": {**self._by_subject.stats(),
+                              "buckets": self._by_subject.bucket_snapshot()},
+            "undo_stack": [_summarize(r) for r in self.undo_stack.snapshot()],
+            "redo_stack": [_summarize(r) for r in self.redo_stack.snapshot()],
+            "last_operation": None if self.last_operation is None
+            else dict(self.last_operation),
+        }
 
     def _bucket_add(self, key, task):
         bucket = self._by_subject.get(key)

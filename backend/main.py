@@ -3,7 +3,7 @@
 """
 from fastapi import FastAPI
 
-from backend.api import auth_routes, task_routes
+from backend.api import auth_routes, inspector_routes, task_routes
 from backend.api.errors import register_error_handlers
 from backend.config import Settings
 from backend.repository.db import Database
@@ -28,6 +28,7 @@ def create_app(settings=None, password_iterations=None):
     register_error_handlers(app)
     app.include_router(auth_routes.router)
     app.include_router(task_routes.router)
+    app.include_router(inspector_routes.router)
 
     @app.get("/api/health")
     def health():

@@ -1,2 +1,4 @@
 -r requirements.txt
 httpx
+# optional, only for e2e/run_e2e.py:
+# playwright

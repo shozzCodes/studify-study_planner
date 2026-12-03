@@ -1,37 +1,70 @@
 """Application factory. Run with:
     uvicorn backend.main:create_app --factory --reload
 """
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
-from backend.api import auth_routes, inspector_routes, task_routes
-from backend.api.errors import register_error_handlers
 from backend.config import Settings
-from backend.repository.db import Database
-from backend.repository.task_repository import TaskRepository
-from backend.repository.user_repository import SessionRepository, UserRepository
-from backend.services.auth_service import AuthService
-from backend.services.planner import PlannerService
+from backend.db import init_db
+from backend.errors import AppError, register_error_handlers
+from backend.routers import auth, insights, sessions, subjects, tasks
+from backend.security import LoginThrottle
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": ("default-src 'self'; img-src 'self' data:; "
+                                "style-src 'self' 'unsafe-inline'; script-src 'self'; "
+                                "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"),
+}
 
 
-def create_app(settings=None, password_iterations=None):
+def create_app(settings=None):
     settings = settings or Settings.from_env()
-    database = Database(settings.database_path)
-    database.create_schema()
+    init_db(settings.database_path)
 
-    auth_options = {} if password_iterations is None else {"iterations": password_iterations}
-    app = FastAPI(title="Smart Study Planner & Manager")
+    app = FastAPI(title="Smart Study Planner", docs_url="/api/docs", redoc_url=None,
+                  openapi_url="/api/openapi.json")
     app.state.settings = settings
-    app.state.planner = PlannerService(TaskRepository(database))
-    app.state.auth = AuthService(UserRepository(database), SessionRepository(database),
-                                 **auth_options)
-
+    app.state.throttle = LoginThrottle()
     register_error_handlers(app)
-    app.include_router(auth_routes.router)
-    app.include_router(task_routes.router)
-    app.include_router(inspector_routes.router)
 
-    @app.get("/api/health")
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
+
+    for module in (auth, subjects, tasks, sessions, insights):
+        app.include_router(module.router)
+
+    @app.get("/api/health", tags=["system"])
     def health():
         return {"status": "ok"}
 
+    _serve_frontend(app, Path(settings.frontend_dir))
     return app
+
+
+def _serve_frontend(app, dist):
+    """Serve the built React app; unknown non-API paths get index.html (client-side routes)."""
+    index = dist / "index.html"
+    if not index.is_file():
+        return
+    root = dist.resolve()
+    if (dist / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def frontend(path: str):
+        if path == "api" or path.startswith("api/"):
+            raise AppError(404, "not_found", "Not found.")
+        candidate = (dist / path).resolve()
+        if path and candidate.is_file() and candidate.is_relative_to(root):
+            return FileResponse(candidate)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})

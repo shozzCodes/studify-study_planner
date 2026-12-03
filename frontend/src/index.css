@@ -1,0 +1,105 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #ffffff;
+  --foreground: #1a1d23;
+  --card: #ffffff;
+  --muted: #f4f5f7;
+  --muted-foreground: #667085;
+  --border: #e7e9ee;
+  --input: #d5d9e1;
+  --primary: #3b5bdb;
+  --primary-hover: #2f4ac0;
+  --primary-foreground: #ffffff;
+  --primary-soft: #eef1fd;
+  --sidebar: #f8f9fb;
+  --destructive: #d92d20;
+  --destructive-soft: #fef0ee;
+  --success: #16803c;
+  --success-soft: #e8f6ee;
+  --warning: #b45309;
+  --warning-soft: #fdf3e1;
+  --ring: #3b5bdb;
+  color-scheme: light;
+}
+
+.dark {
+  --background: #101216;
+  --foreground: #e8eaee;
+  --card: #16191f;
+  --muted: #1d2128;
+  --muted-foreground: #9aa3b2;
+  --border: #272c35;
+  --input: #3a414d;
+  --primary: #7b93f5;
+  --primary-hover: #93a7f8;
+  --primary-foreground: #0d1020;
+  --primary-soft: #1b2140;
+  --sidebar: #13161b;
+  --destructive: #f97066;
+  --destructive-soft: #3a1f1d;
+  --success: #4ade80;
+  --success-soft: #14301f;
+  --warning: #fbbf24;
+  --warning-soft: #3a2d12;
+  --ring: #7b93f5;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-sidebar: var(--sidebar);
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-ring: var(--ring);
+  --animate-fade-in: fade-in 0.15s ease-out;
+  --animate-dialog: dialog-in 0.18s ease-out;
+  --animate-rise: rise 0.25s ease-out;
+}
+
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes dialog-in {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.98); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes drawer-in { from { transform: translateX(-100%); } to { transform: none; } }
+
+@layer base {
+  * { border-color: var(--border); }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, [role="button"], select { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  input[type="date"], input[type="time"] { min-height: 2.25rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

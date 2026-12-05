@@ -87,10 +87,8 @@ class TestAccounts(ApiTestCase):
         self.assertEqual(client.get("/api/auth/me").status_code, 200)
 
     def test_secure_flag_follows_settings(self):
-        from dataclasses import replace
         from fastapi.testclient import TestClient
-        from backend.main import create_app
-        app = create_app(replace(self.settings, cookie_secure=True))
+        app = self.make_app(cookie_secure=True)
         response = TestClient(app).post("/api/auth/login",
                                         json={"username": "alice", "password": PASSWORD})
         self.assertIn("secure", response.headers["set-cookie"].lower())
@@ -132,26 +130,18 @@ class TestAccounts(ApiTestCase):
 
     def test_sessions_survive_an_app_restart(self):
         from fastapi.testclient import TestClient
-        from backend.main import create_app
         token = self.alice.cookies.get("session")
-        restarted = TestClient(create_app(self.settings))
+        restarted = TestClient(self.make_app())
         restarted.cookies.set("session", token)
         self.assertEqual(restarted.get("/api/auth/me").json()["username"], "alice")
 
     def test_expired_session_is_rejected(self):
-        from backend.db import connect
-        conn = connect(self.settings.database_path)
-        conn.execute("UPDATE auth_sessions SET expires_at = '2000-01-01T00:00:00+00:00'")
-        conn.commit()
-        conn.close()
+        self.sql("UPDATE auth_sessions SET expires_at = '2000-01-01T00:00:00+00:00'")
         self.assertEqual(self.alice.get("/api/auth/me").status_code, 401)
 
     def test_only_the_token_hash_is_stored(self):
-        from backend.db import connect
         token = self.alice.cookies.get("session")
-        conn = connect(self.settings.database_path)
-        stored = [r["token_hash"] for r in conn.execute("SELECT token_hash FROM auth_sessions")]
-        conn.close()
+        stored = [r["token_hash"] for r in self.sql("SELECT token_hash FROM auth_sessions")]
         self.assertNotIn(token, stored)
         self.assertIn(hash_token(token), stored)
 

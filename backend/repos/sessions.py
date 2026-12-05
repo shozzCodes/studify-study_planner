@@ -1,5 +1,7 @@
 """Study sessions."""
-from backend.errors import not_found
+from psycopg.errors import ForeignKeyViolation
+
+from backend.errors import invalid, not_found
 from backend.repos import subjects
 from backend.repos.common import now_iso
 
@@ -20,20 +22,20 @@ def to_dict(row):
 
 
 def list_sessions(conn, user_id, date_from=None, date_to=None, subject_id=None, status=None):
-    where, params = ["ss.user_id = ?"], [user_id]
+    where, params = ["ss.user_id = %s"], [user_id]
     if date_from:
-        where.append("ss.session_date >= ?")
+        where.append("ss.session_date >= %s")
         params.append(date_from)
     if date_to:
-        where.append("ss.session_date <= ?")
+        where.append("ss.session_date <= %s")
         params.append(date_to)
     if subject_id == "none":
         where.append("ss.subject_id IS NULL")
     elif subject_id is not None:
-        where.append("ss.subject_id = ?")
+        where.append("ss.subject_id = %s")
         params.append(subject_id)
     if status:
-        where.append("ss.status = ?")
+        where.append("ss.status = %s")
         params.append(status)
     sql = (f"{BASE} WHERE {' AND '.join(where)} "
            "ORDER BY ss.session_date, ss.start_time, ss.id")
@@ -41,7 +43,7 @@ def list_sessions(conn, user_id, date_from=None, date_to=None, subject_id=None, 
 
 
 def get(conn, user_id, session_id):
-    row = conn.execute(BASE + " WHERE ss.id = ? AND ss.user_id = ?",
+    row = conn.execute(BASE + " WHERE ss.id = %s AND ss.user_id = %s",
                        (session_id, user_id)).fetchone()
     if row is None:
         raise not_found("Study session")
@@ -50,13 +52,16 @@ def get(conn, user_id, session_id):
 
 def create(conn, user_id, data):
     subjects.ensure_owned(conn, user_id, data["subject_id"])
-    cursor = conn.execute(
-        "INSERT INTO study_sessions (user_id, subject_id, objective, session_date, "
-        "start_time, duration_minutes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (user_id, data["subject_id"], data["objective"], data["session_date"],
-         data["start_time"], data["duration_minutes"], now_iso()))
-    conn.commit()
-    return get(conn, user_id, cursor.lastrowid)
+    try:
+        row = conn.execute(
+            "INSERT INTO study_sessions (user_id, subject_id, objective, session_date, "
+            "start_time, duration_minutes, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+            "RETURNING id",
+            (user_id, data["subject_id"], data["objective"], data["session_date"],
+             data["start_time"], data["duration_minutes"], now_iso())).fetchone()
+    except ForeignKeyViolation:
+        raise invalid("subject_id", "Choose one of your subjects.") from None
+    return get(conn, user_id, row["id"])
 
 
 def update(conn, user_id, session_id, data):
@@ -76,15 +81,16 @@ def update(conn, user_id, session_id, data):
     elif "status" in data or "actual_minutes" in data:
         pairs += [("status", "planned"), ("actual_minutes", None)]
     if pairs:
-        sets = ", ".join(f"{k} = ?" for k, _ in pairs)
-        conn.execute(f"UPDATE study_sessions SET {sets} WHERE id = ? AND user_id = ?",
-                     [v for _, v in pairs] + [session_id, user_id])
-        conn.commit()
+        sets = ", ".join(f"{k} = %s" for k, _ in pairs)
+        try:
+            conn.execute(f"UPDATE study_sessions SET {sets} WHERE id = %s AND user_id = %s",
+                         [v for _, v in pairs] + [session_id, user_id])
+        except ForeignKeyViolation:
+            raise invalid("subject_id", "Choose one of your subjects.") from None
     return get(conn, user_id, session_id)
 
 
 def delete(conn, user_id, session_id):
     get(conn, user_id, session_id)
-    conn.execute("DELETE FROM study_sessions WHERE id = ? AND user_id = ?",
+    conn.execute("DELETE FROM study_sessions WHERE id = %s AND user_id = %s",
                  (session_id, user_id))
-    conn.commit()

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Query, Response
 from backend.deps import DB, CurrentUser
 from backend.errors import invalid
 from backend.repos import tasks
-from backend.repos.common import date_param
+from backend.repos.common import date_param, text_param
 from backend.schemas import Category, Priority, TaskIn, TaskPatch
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
@@ -31,7 +31,7 @@ def list_tasks(user: CurrentUser, db: DB,
                order: Literal["asc", "desc"] = "asc",
                today: str | None = None):
     return tasks.list_tasks(
-        db, user["id"], status=status, q=q.strip() if q else None,
+        db, user["id"], status=status, q=text_param("q", q.strip()) if q else None,
         subject_id=subject_filter(subject_id), priority=priority, category=category,
         due_from=date_param("due_from", due_from), due_to=date_param("due_to", due_to),
         sort=sort, order=order, today=date_param("today", today))

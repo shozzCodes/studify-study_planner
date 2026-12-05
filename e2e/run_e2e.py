@@ -1,8 +1,10 @@
-"""End-to-end test: starts the real app on a temporary database and drives it in a browser.
+"""End-to-end test: starts the real app on the TEST database and drives it in a browser.
 
 One-time setup:   pip install playwright && playwright install chromium
+                  python -m backend.tests.prepare_test_db        (marks your Neon test branch)
 Build the UI first (cd frontend && npm install && npm run build), then run:
                   python e2e/run_e2e.py
+The test database is erased first (guarded: see backend/tests/dbtest.py).
 Screenshots of the main screens are written to e2e/screenshots/.
 """
 import json
@@ -10,7 +12,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 from datetime import date, timedelta
@@ -19,6 +20,9 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from backend.tests import dbtest  # noqa: E402
 SHOTS = str(Path(__file__).resolve().parent / "screenshots")
 Path(SHOTS).mkdir(exist_ok=True)
 PORT = 8765
@@ -265,10 +269,10 @@ def run():
 
 
 def main():
-    folder = tempfile.TemporaryDirectory()
+    url = dbtest.reset_database(dbtest.require_url())      # refuses anything that is not a marked test database
     server = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "backend.main:create_app", "--factory", "--port", str(PORT)],
-        cwd=ROOT, env={**os.environ, "DATABASE_PATH": str(Path(folder.name) / "e2e.db")},
+        cwd=ROOT, env={**os.environ, "DATABASE_URL": url, "APP_ENV": "development"},
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(60):
@@ -283,7 +287,6 @@ def main():
     finally:
         server.terminate()
         server.wait(timeout=10)
-        folder.cleanup()
     if problems:
         sys.exit(1)
 

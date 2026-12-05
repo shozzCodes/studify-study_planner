@@ -1,5 +1,5 @@
 """Runs a real uvicorn server and sends concurrent requests. TestClient hides thread
-problems (such as SQLite connections used from another thread); this does not."""
+problems (connections shared between threads, pool exhaustion); this does not."""
 import socket
 import tempfile
 import threading
@@ -13,6 +13,7 @@ import uvicorn
 
 from backend.config import Settings
 from backend.main import create_app
+from backend.tests import dbtest
 
 
 def free_port():
@@ -24,10 +25,10 @@ def free_port():
 class TestRealServer(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        url = dbtest.reset_database()
         cls._folder = tempfile.TemporaryDirectory()
-        settings = Settings(database_path=str(Path(cls._folder.name) / "t.db"),
-                            frontend_dir=str(Path(cls._folder.name) / "none"),
-                            password_iterations=1000)
+        settings = Settings(database_url=url, frontend_dir=str(Path(cls._folder.name) / "none"),
+                            password_iterations=1000, db_pool_max=6)
         cls.port = free_port()
         cls.server = uvicorn.Server(uvicorn.Config(create_app(settings), port=cls.port,
                                                    log_level="error"))

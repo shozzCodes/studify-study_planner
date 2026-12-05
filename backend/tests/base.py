@@ -1,12 +1,14 @@
-import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date, timedelta
-from pathlib import Path
 
+import psycopg
 from fastapi.testclient import TestClient
+from psycopg.rows import dict_row
 
 from backend.config import Settings
 from backend.main import create_app
+from backend.tests import dbtest
 
 PASSWORD = "password1"
 TODAY = date.today()
@@ -17,19 +19,29 @@ def day(offset=0):
 
 
 class ApiTestCase(unittest.TestCase):
-    """Each test gets a fresh database and two logged-in users, alice and bob."""
+    """Each test starts from an empty test database with two logged-in users, alice and bob.
+
+    Needs TEST_DATABASE_URL (see backend/tests/dbtest.py); otherwise the tests are skipped."""
 
     def setUp(self):
-        self._folder = tempfile.TemporaryDirectory()
-        self.settings = Settings(database_path=str(Path(self._folder.name) / "test.db"),
-                                 frontend_dir=str(Path(self._folder.name) / "no-frontend"),
-                                 password_iterations=1000)
-        self.app = create_app(self.settings)
+        self.url = dbtest.reset_database()
+        self.settings = Settings(database_url=self.url, frontend_dir="/nonexistent",
+                                 password_iterations=1000, db_pool_max=8)
+        self.app = self.make_app()
         self.alice = self.new_user("alice")
         self.bob = self.new_user("bob")
 
-    def tearDown(self):
-        self._folder.cleanup()
+    def make_app(self, **changes):
+        """A new app on the same database (for 'server restart' style tests)."""
+        app = create_app(replace(self.settings, **changes))
+        self.addCleanup(app.state.pool.close)
+        return app
+
+    def sql(self, query, params=()):
+        """Run one statement directly against the test database; returns rows as dicts."""
+        with psycopg.connect(self.url, autocommit=True, row_factory=dict_row) as conn:
+            cursor = conn.execute(query, params)
+            return cursor.fetchall() if cursor.description else []
 
     def anonymous(self):
         return TestClient(self.app)

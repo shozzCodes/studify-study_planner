@@ -1,7 +1,9 @@
 """Tasks. Deleting is soft (so it can be undone); everything else ignores deleted rows."""
 from datetime import datetime, timedelta, timezone
 
-from backend.errors import not_found
+from psycopg.errors import ForeignKeyViolation
+
+from backend.errors import invalid, not_found
 from backend.repos import subjects
 from backend.repos.common import now_iso, utc_today
 
@@ -14,7 +16,7 @@ ORDERS = {      # {d} is ASC or DESC, chosen from a fixed pair, never from user 
     "due_date": f"t.due_date IS NULL, t.due_date {{d}}, {PRIORITY_RANK} DESC, t.id",
     "priority": f"{PRIORITY_RANK} {{d}}, t.due_date IS NULL, t.due_date, t.id",
     "created": "t.id {d}",
-    "title": "t.title COLLATE NOCASE {d}, t.id",
+    "title": "lower(t.title) {d}, t.id",
 }
 
 
@@ -37,34 +39,34 @@ def _escape_like(text):
 def list_tasks(conn, user_id, status="all", q=None, subject_id=None, priority=None,
                category=None, due_from=None, due_to=None, sort="due_date",
                order="asc", today=None):
-    where, params = ["t.user_id = ?", "t.deleted_at IS NULL"], [user_id]
+    where, params = ["t.user_id = %s", "t.deleted_at IS NULL"], [user_id]
     if status == "open":
         where.append("t.completed_on IS NULL")
     elif status == "completed":
         where.append("t.completed_on IS NOT NULL")
     elif status == "overdue":
-        where.append("t.completed_on IS NULL AND t.due_date < ?")
+        where.append("t.completed_on IS NULL AND t.due_date < %s")
         params.append(today or utc_today())
     if q:
         like = f"%{_escape_like(q)}%"
-        where.append("(t.title LIKE ? ESCAPE '\\' OR t.description LIKE ? ESCAPE '\\')")
+        where.append("(t.title ILIKE %s ESCAPE '\\' OR t.description ILIKE %s ESCAPE '\\')")
         params += [like, like]
     if subject_id == "none":
         where.append("t.subject_id IS NULL")
     elif subject_id is not None:
-        where.append("t.subject_id = ?")
+        where.append("t.subject_id = %s")
         params.append(subject_id)
     if priority:
-        where.append("t.priority = ?")
+        where.append("t.priority = %s")
         params.append(priority)
     if category:
-        where.append("t.category = ?")
+        where.append("t.category = %s")
         params.append(category)
     if due_from:
-        where.append("t.due_date >= ?")
+        where.append("t.due_date >= %s")
         params.append(due_from)
     if due_to:
-        where.append("t.due_date <= ?")
+        where.append("t.due_date <= %s")
         params.append(due_to)
     direction = "DESC" if order == "desc" else "ASC"
     sql = f"{BASE} WHERE {' AND '.join(where)} ORDER BY {ORDERS[sort].format(d=direction)}"
@@ -72,7 +74,7 @@ def list_tasks(conn, user_id, status="all", q=None, subject_id=None, priority=No
 
 
 def _row(conn, user_id, task_id, include_deleted=False):
-    sql = BASE + " WHERE t.id = ? AND t.user_id = ?"
+    sql = BASE + " WHERE t.id = %s AND t.user_id = %s"
     if not include_deleted:
         sql += " AND t.deleted_at IS NULL"
     row = conn.execute(sql, (task_id, user_id)).fetchone()
@@ -87,13 +89,15 @@ def get(conn, user_id, task_id):
 
 def create(conn, user_id, data):
     subjects.ensure_owned(conn, user_id, data["subject_id"])
-    cursor = conn.execute(
-        "INSERT INTO tasks (user_id, subject_id, title, description, priority, category, "
-        "due_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (user_id, data["subject_id"], data["title"], data["description"], data["priority"],
-         data["category"], data["due_date"], now_iso()))
-    conn.commit()
-    return get(conn, user_id, cursor.lastrowid)
+    try:
+        row = conn.execute(
+            "INSERT INTO tasks (user_id, subject_id, title, description, priority, category, "
+            "due_date, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            (user_id, data["subject_id"], data["title"], data["description"], data["priority"],
+             data["category"], data["due_date"], now_iso())).fetchone()
+    except ForeignKeyViolation:       # the subject was deleted a moment ago
+        raise invalid("subject_id", "Choose one of your subjects.") from None
+    return get(conn, user_id, row["id"])
 
 
 def update(conn, user_id, task_id, data):
@@ -111,28 +115,29 @@ def update(conn, user_id, task_id, data):
     elif completed is False:
         pairs.append(("completed_on", None))
     if pairs:
-        sets = ", ".join(f"{k} = ?" for k, _ in pairs)
-        conn.execute(f"UPDATE tasks SET {sets} WHERE id = ? AND user_id = ?",
-                     [v for _, v in pairs] + [task_id, user_id])
-        conn.commit()
+        sets = ", ".join(f"{k} = %s" for k, _ in pairs)
+        try:
+            conn.execute(f"UPDATE tasks SET {sets} WHERE id = %s AND user_id = %s",
+                         [v for _, v in pairs] + [task_id, user_id])
+        except ForeignKeyViolation:
+            raise invalid("subject_id", "Choose one of your subjects.") from None
     return get(conn, user_id, task_id)
 
 
 def delete(conn, user_id, task_id):
     _row(conn, user_id, task_id)
-    conn.execute("UPDATE tasks SET deleted_at = ? WHERE id = ? AND user_id = ?",
-                 (now_iso(), task_id, user_id))
     purge_before = (datetime.now(timezone.utc) - timedelta(days=1)).replace(microsecond=0)
-    conn.execute("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < ?",
-                 (purge_before.isoformat(),))
-    conn.commit()
+    with conn.transaction():
+        conn.execute("UPDATE tasks SET deleted_at = %s WHERE id = %s AND user_id = %s",
+                     (now_iso(), task_id, user_id))
+        conn.execute("DELETE FROM tasks WHERE deleted_at IS NOT NULL AND deleted_at < %s",
+                     (purge_before.isoformat(),))
 
 
 def restore(conn, user_id, task_id):
     row = _row(conn, user_id, task_id, include_deleted=True)
     if row["deleted_at"] is None:
         return to_dict(row)
-    conn.execute("UPDATE tasks SET deleted_at = NULL WHERE id = ? AND user_id = ?",
+    conn.execute("UPDATE tasks SET deleted_at = NULL WHERE id = %s AND user_id = %s",
                  (task_id, user_id))
-    conn.commit()
     return get(conn, user_id, task_id)

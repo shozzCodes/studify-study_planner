@@ -1,23 +1,23 @@
 """Shared route dependencies: a database connection per request and the logged-in user."""
-import sqlite3
 from typing import Annotated
 
 from fastapi import Depends, Request
+from psycopg import Connection
 
-from backend.db import connect
 from backend.errors import AppError
 from backend.repos import users
 
 
 def get_db(request: Request):
-    conn = connect(request.app.state.settings.database_path)
+    pool = request.app.state.pool
+    conn = pool.getconn()          # if none is free in time this raises PoolTimeout -> HTTP 503
     try:
         yield conn
     finally:
-        conn.close()
+        pool.putconn(conn)
 
 
-DB = Annotated[sqlite3.Connection, Depends(get_db)]
+DB = Annotated[Connection, Depends(get_db)]
 
 
 def current_user(request: Request, db: DB):

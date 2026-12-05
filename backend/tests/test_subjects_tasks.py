@@ -194,13 +194,9 @@ class TestTaskCrud(ApiTestCase):
         self.assertEqual(self.alice.post(f"/api/tasks/{task['id']}/restore").status_code, 200)
 
     def test_old_deleted_tasks_are_purged(self):
-        from backend.db import connect
         old = self.task(title="Old")
         self.alice.delete(f"/api/tasks/{old['id']}")
-        conn = connect(self.settings.database_path)
-        conn.execute("UPDATE tasks SET deleted_at = '2000-01-01T00:00:00+00:00'")
-        conn.commit()
-        conn.close()
+        self.sql("UPDATE tasks SET deleted_at = '2000-01-01T00:00:00+00:00'")
         self.alice.delete(f"/api/tasks/{self.task(title='New')['id']}")     # triggers the purge
         self.assertEqual(self.alice.post(f"/api/tasks/{old['id']}/restore").status_code, 404)
 

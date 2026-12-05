@@ -2,6 +2,7 @@
 {"error": {"code": "...", "message": "...", "fields": {"field": "message"}}}"""
 import logging
 
+import psycopg
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -77,6 +78,15 @@ def register_error_handlers(app: FastAPI):
     async def http_error(request, exc):
         code = _HTTP_CODES.get(exc.status_code, "error")
         return JSONResponse(_payload(code, str(exc.detail)), status_code=exc.status_code)
+
+    @app.exception_handler(psycopg.OperationalError)
+    async def database_unavailable(request, exc):
+        # Covers "no free connection in time" (PoolTimeout) and a database that cannot be reached.
+        log.warning("database unavailable: %s", type(exc).__name__)
+        return JSONResponse(
+            _payload("database_unavailable",
+                     "The database is temporarily unavailable. Please try again in a moment."),
+            status_code=503)
 
     @app.exception_handler(Exception)
     async def unexpected(request, exc):

@@ -1,5 +1,5 @@
 """Subjects, with task and study statistics."""
-import sqlite3
+from psycopg.errors import UniqueViolation
 
 from backend.errors import AppError, invalid, not_found
 from backend.repos.common import now_iso
@@ -38,12 +38,12 @@ def to_dict(row):
 
 
 def list_all(conn, user_id):
-    rows = conn.execute(STAT_SQL + " WHERE s.user_id = ? ORDER BY s.name", (user_id,))
+    rows = conn.execute(STAT_SQL + " WHERE s.user_id = %s ORDER BY lower(s.name), s.name", (user_id,))
     return [to_dict(r) for r in rows]
 
 
 def get(conn, user_id, subject_id):
-    row = conn.execute(STAT_SQL + " WHERE s.user_id = ? AND s.id = ?",
+    row = conn.execute(STAT_SQL + " WHERE s.user_id = %s AND s.id = %s",
                        (user_id, subject_id)).fetchone()
     if row is None:
         raise not_found("Subject")
@@ -54,7 +54,7 @@ def ensure_owned(conn, user_id, subject_id):
     """Raise a validation error unless the subject exists and belongs to this user."""
     if subject_id is None:
         return
-    found = conn.execute("SELECT 1 FROM subjects WHERE id = ? AND user_id = ?",
+    found = conn.execute("SELECT 1 FROM subjects WHERE id = %s AND user_id = %s",
                          (subject_id, user_id)).fetchone()
     if found is None:
         raise invalid("subject_id", "Choose one of your subjects.")
@@ -67,28 +67,24 @@ def _name_taken():
 
 def create(conn, user_id, data):
     try:
-        cursor = conn.execute(
+        row = conn.execute(
             "INSERT INTO subjects (user_id, name, description, color, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (user_id, data["name"], data["description"], data["color"], now_iso()))
-        conn.commit()
-    except sqlite3.IntegrityError:
-        conn.rollback()
+            "VALUES (%s, %s, %s, %s, %s) RETURNING id",
+            (user_id, data["name"], data["description"], data["color"], now_iso())).fetchone()
+    except UniqueViolation:           # the unique index on (user_id, lower(name))
         raise _name_taken() from None
-    return get(conn, user_id, cursor.lastrowid)
+    return get(conn, user_id, row["id"])
 
 
 def update(conn, user_id, subject_id, data):
     get(conn, user_id, subject_id)                          # 404 if missing or not yours
     pairs = [(k, data[k]) for k in ("name", "description", "color") if k in data]
     if pairs:
-        sets = ", ".join(f"{k} = ?" for k, _ in pairs)
+        sets = ", ".join(f"{k} = %s" for k, _ in pairs)
         try:
-            conn.execute(f"UPDATE subjects SET {sets} WHERE id = ? AND user_id = ?",
+            conn.execute(f"UPDATE subjects SET {sets} WHERE id = %s AND user_id = %s",
                          [v for _, v in pairs] + [subject_id, user_id])
-            conn.commit()
-        except sqlite3.IntegrityError:
-            conn.rollback()
+        except UniqueViolation:
             raise _name_taken() from None
     return get(conn, user_id, subject_id)
 
@@ -96,5 +92,4 @@ def update(conn, user_id, subject_id, data):
 def delete(conn, user_id, subject_id):
     """Tasks and sessions of the subject are kept; they just lose their subject."""
     get(conn, user_id, subject_id)
-    conn.execute("DELETE FROM subjects WHERE id = ? AND user_id = ?", (subject_id, user_id))
-    conn.commit()
+    conn.execute("DELETE FROM subjects WHERE id = %s AND user_id = %s", (subject_id, user_id))

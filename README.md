@@ -2,9 +2,9 @@
 
 A study planner for students: tasks, study sessions, subjects, a calendar and progress analytics, in one web app.
 
-- **Backend:** Python, FastAPI, SQLite (standard `sqlite3`, no ORM)
+- **Backend:** Python, FastAPI, PostgreSQL (Neon) through psycopg 3, plain SQL (no ORM)
 - **Frontend:** React, Vite, TypeScript, Tailwind CSS, Radix UI primitives (shadcn/ui style), Lucide icons, Recharts, TanStack Query
-- **No paid services.** Everything runs locally; data lives in one SQLite file.
+- **No paid services required.** The free Neon plan and free hosting tiers are enough to run it.
 
 ## Features
 
@@ -19,50 +19,71 @@ A study planner for students: tasks, study sessions, subjects, a calendar and pr
 | Settings | Display name, light/dark/system theme, week start, daily goal, default session length, change password, export all data as JSON |
 | Accounts | Register and log in; every user sees only their own data |
 
-## Quick start (no Node.js needed)
+## Setup
 
-The built frontend is included in `frontend/dist`, so Python is enough.
+You need Python 3.11 or newer and a [Neon](https://neon.com) project. Node.js 20+ is only needed to change the frontend (the built frontend is included).
+
+### 1. Create two Neon branches
+
+In the Neon console, open your project and create two branches from `main`: **`dev`** (what you run the app on) and **`test`** (used only by the automated tests, which erase it). The free plan allows several branches per project. Keep `main` for your real data later.
+
+### 2. Get the connection strings
+
+For each branch use the **Connect** button and pick the branch, database and role. Neon gives two kinds of string for the same database (the exact wording in the console may differ slightly):
+
+- **Pooled** (the host name contains `-pooler`): used by the running app.
+- **Direct** (no `-pooler`): used by migrations and the tests.
+
+### 3. Create your `.env`
+
+```powershell
+copy .env.example .env
+```
+
+Open `.env` in an editor and fill in:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | `dev` branch, **pooled** string |
+| `DIRECT_DATABASE_URL` | `dev` branch, **direct** string |
+| `TEST_DATABASE_URL` | `test` branch, **direct** string |
+
+`.env` is ignored by git. **Never commit it or paste it into chat, issues or screenshots**: the connection strings contain your database password. If one is exposed, reset the role password in the Neon console and update `.env`.
+
+### 4. Install, check, migrate, run
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
+.venv\Scripts\activate                 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
+
+python -m backend.check_db             # tests both connections; prints host names only
+python -m backend.migrate              # creates the tables (safe to run again any time)
 python -m uvicorn backend.main:create_app --factory --port 8000
 ```
 
-Open <http://127.0.0.1:8000>, create an account and start planning.
-Interactive API docs: <http://127.0.0.1:8000/api/docs>.
+Open <http://127.0.0.1:8000>. API docs (development only): <http://127.0.0.1:8000/api/docs>.
 
-Requires Python 3.11 or newer. The database is created automatically at `data/planner.db`.
+`check_db` also shows how long a round trip takes. If the first connection is slow, that is Neon waking a sleeping database; it suspends after a few minutes without use.
 
-## Developing the frontend
+## Migrations
 
-Needs Node.js 20 or newer.
+The schema lives in numbered SQL files in `backend/migrations/`. To change the database, add a new file (for example `002_add_something.sql`) and run `python -m backend.migrate`. Never edit a file that has already been applied: the runner records a checksum and refuses to continue if one changed. The app refuses to start while migrations are pending, and tells you which command to run. Migrations use `DIRECT_DATABASE_URL`.
 
-```powershell
-cd frontend
-npm install
-npm run dev          # http://localhost:5173, proxies /api to the backend on port 8000
-```
-
-Run the backend in a second terminal with the command above. After changing the frontend, rebuild what the backend serves:
-
-```powershell
-npm run build        # type-checks, then writes frontend/dist
-```
+`python -m backend.migrate --status` shows what is applied and what is pending.
 
 ## Tests
 
 ```powershell
 pip install -r requirements-dev.txt
-python -m unittest discover -s backend/tests -t .      # backend: API, security, data rules
-cd frontend && npm test                                  # frontend: date and calendar logic
-cd frontend && npm run typecheck
+python -m backend.tests.prepare_test_db          # once: migrates and marks your test branch
+python -m unittest discover -s backend/tests -t .
+cd frontend; npm install; npm test; npm run typecheck
 ```
 
-The backend suite includes a test that starts a real server and sends concurrent requests.
+The database tests **erase** the database in `TEST_DATABASE_URL` before each test. Three safeguards stop this from touching real data: the URL must differ from `DATABASE_URL` / `DIRECT_DATABASE_URL`, the database must carry a marker table that only `prepare_test_db` creates, and `prepare_test_db` itself refuses a database that already contains users. Without `TEST_DATABASE_URL` the database tests are skipped, not failed.
 
-Optional browser test of every major workflow (needs `pip install playwright` and `playwright install chromium`, plus a built frontend):
+Optional browser test of every major workflow (needs `pip install playwright`, `playwright install chromium`, a built frontend and the test branch prepared):
 
 ```powershell
 python e2e/run_e2e.py
@@ -70,32 +91,48 @@ python e2e/run_e2e.py
 
 ## Configuration
 
-Environment variables, all optional:
+Set as environment variables or in `.env` (real environment variables win). Only `DATABASE_URL` is required.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DATABASE_PATH` | `data/planner.db` | SQLite file location |
-| `COOKIE_SECURE` | `false` | Set to `true` when the site is served over HTTPS |
-| `FRONTEND_DIR` | `frontend/dist` | Folder with the built frontend |
+| `DATABASE_URL` | none (required) | Pooled PostgreSQL URL used by the app |
+| `DIRECT_DATABASE_URL` | falls back to `DATABASE_URL` | Direct URL used by migrations |
+| `TEST_DATABASE_URL` | none | Disposable test database (tests only) |
+| `APP_ENV` | `development` | `production` forces Secure cookies and hides `/api/docs` |
+| `COOKIE_SECURE` | `false` (`true` in production) | Send the session cookie over HTTPS only |
+| `CORS_ALLOWED_ORIGINS` | empty (CORS off) | Comma-separated exact origins allowed to call the API from another site |
+| `ENABLE_DOCS` | `true` (`false` in production) | Serve `/api/docs` |
+| `DB_POOL_MIN` / `DB_POOL_MAX` | `0` / `5` | Connections kept in the app's pool |
+| `DB_POOL_TIMEOUT` | `10` | Seconds a request waits for a free connection before a 503 |
+| `FRONTEND_DIR` | `frontend/dist` | Built frontend to serve (local use) |
 
-PowerShell example: `$env:COOKIE_SECURE = "true"; python -m uvicorn ...`
+The settings object never prints the database URLs, and error messages only ever show the host name.
+
+## Developing the frontend
+
+```powershell
+cd frontend
+npm install
+npm run dev          # http://localhost:5173, proxies /api to the backend on port 8000
+npm run build        # type-checks, then writes frontend/dist (served by the backend locally)
+```
 
 ## Project structure
 
 ```
 backend/
-  main.py            app factory, security headers, serves the built frontend
-  config.py db.py    settings, SQLite schema and connections
-  schemas.py         request validation (Pydantic, strict types)
-  errors.py          one JSON error shape for the whole API
+  main.py            app factory: pool, security headers, optional CORS, health checks
+  config.py          settings from the environment (secret-safe)
+  db.py              PostgreSQL connection pool
+  migrate.py         migration runner         check_db.py   connection diagnostic
+  migrations/        numbered SQL files
+  schemas.py         request validation (strict types, rejects characters PostgreSQL cannot store)
+  errors.py          one JSON error shape; database outages become HTTP 503
   security.py        password hashing, tokens, login throttling
-  repos/             all SQL, one module per area (users, subjects, tasks, sessions, insights)
-  routers/           HTTP endpoints, thin: validate, call a repo, return JSON
-  tests/             92 backend tests
-frontend/
-  src/pages/         one file per screen
-  src/components/    shared UI (task list, forms, charts, app shell, ui primitives)
-  src/lib/           API client, data hooks, date utilities, theme
+  repos/             all SQL, one module per area
+  routers/           HTTP endpoints (thin: validate, call a repo, return JSON)
+  tests/             backend tests (database tests need TEST_DATABASE_URL)
+frontend/            React app (src/pages, src/components, src/lib)
 e2e/                 optional browser test
 ```
 
@@ -103,6 +140,7 @@ e2e/                 optional browser test
 
 All routes are under `/api` and use a session cookie. Errors look like
 `{"error": {"code": "validation_error", "message": "...", "fields": {"title": "This field is required."}}}`.
+Every `/api` response carries `Cache-Control: no-store`.
 
 | Area | Endpoints |
 |---|---|
@@ -111,38 +149,27 @@ All routes are under `/api` and use a session cookie. Errors look like
 | Tasks | `GET /tasks` (filters: `q`, `status`, `subject_id`, `priority`, `category`, `due_from`, `due_to`, `sort`, `order`), `POST /tasks`, `GET/PATCH/DELETE /tasks/{id}`, `POST /tasks/{id}/restore` |
 | Sessions | `GET /sessions` (filters: `date_from`, `date_to`, `subject_id`, `status`), `POST /sessions`, `GET/PATCH/DELETE /sessions/{id}` |
 | Insights | `GET /dashboard?today=`, `GET /analytics?days=&today=`, `GET /export` |
+| System | `GET /health` (process is up), `GET /health/ready` (database answers) |
 
-The browser sends its own local date as `today`, so "today", "overdue" and streaks follow the user's time zone, not the server's.
+The browser sends its own local date as `today`, so "today", "overdue" and streaks follow the user's time zone.
 
 ## Design notes
 
-- **Simple by choice.** Sorting, filtering and search are done by SQL. Nothing is cached in server memory, so the app has no state to lose on restart and can run with any number of workers.
+- **Database access.** The app keeps a small pool of connections and lends one to each request. Connections run in autocommit mode, so a read costs one round trip with no extra BEGIN/COMMIT; statements that must succeed or fail together run inside `with conn.transaction():`. If no connection is free in time, or the database is unreachable, the API answers `503` with a clear message.
+- **Fixed number of queries per request.** No endpoint makes more queries as you add subjects or tasks (the dashboard and analytics pages make 10, `GET /tasks` makes 2). With a cloud database every query is a network round trip, so this matters; a test enforces it.
+- **Neon and idle time.** Neon suspends an idle database after a few minutes and wakes it on the next query (a short delay). The pool closes idle connections after a minute and keeps none open by default, so a quiet app lets the database sleep. Don't add "keep-alive" pings: they would use up the free plan's compute hours.
 - **Undo for deletes.** Deleting a task hides it (soft delete) and shows an Undo toast; restoring brings back the same task with the same ID. Hidden tasks are purged after a day.
 - **Deleting a subject** keeps its tasks and sessions; they just lose the subject.
-- **Security.** Passwords are hashed with PBKDF2-HMAC-SHA256 and a per-user salt; session tokens are random and only their hash is stored; cookies are `HttpOnly` and `SameSite=Lax`; all SQL is parameterised; task text is never inserted as HTML; repeated failed logins are throttled; a strict Content-Security-Policy is sent.
+- **Dates are stored as ISO text** (`2026-12-05`), which sorts and compares correctly and keeps the API unchanged.
+- **Security.** Passwords are hashed with PBKDF2-HMAC-SHA256 and a per-user salt; session tokens are random and only their hash is stored; cookies are `HttpOnly` and `SameSite=Lax`; all SQL is parameterised; task text is never inserted as HTML; repeated failed logins are throttled (in memory, per process); a strict Content-Security-Policy is sent.
 
-## Deploying
+## Deployment (planned, not yet done)
 
-The app is one process serving both the API and the built frontend. Whatever host you choose must:
-
-1. run `python -m uvicorn backend.main:create_app --factory --host 0.0.0.0 --port <port>`;
-2. keep the SQLite file on **persistent storage** (many free hosts reset their disk on every restart, which would delete all data);
-3. serve over HTTPS and set `COOKIE_SECURE=true`.
-
-If the build runs on the host, use `cd frontend && npm install && npm run build`; otherwise the committed `frontend/dist` is used.
-
-## Moving from the earlier data-structures version
-
-The earlier version (hand-built array, linked list, hash table, stack, merge sort and binary search) was replaced because nothing in a real product needs them. Tag the old commit before copying this project over it:
-
-```
-git tag dsa-version
-```
-
-The new database file is separate (`data/planner.db`); the old `study_planner.db` is not compatible and can be deleted.
+The intended layout is the React app on Vercel and this API on a separate host, with Vercel forwarding `/api/*` to the API so the browser only ever talks to one address (first-party cookies, no CORS needed). Whatever hosts the API must run `python -m uvicorn backend.main:create_app --factory --host 0.0.0.0 --port <port>`, run `python -m backend.migrate` against the direct URL as a release step, receive the environment variables above (with `APP_ENV=production`), and be placed in the same region as the Neon database.
 
 ## Known limitations
 
 - No sharing between users and no password reset by email (there is no email service).
-- Sessions and tasks are not recurring.
+- No recurring tasks or sessions.
+- The login throttle is per process and resets on restart.
 - Session times are plain local times and are not converted between time zones.

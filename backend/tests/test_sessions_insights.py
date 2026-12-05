@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from backend.config import Settings
 from backend.main import create_app
+from backend.tests import dbtest
 from backend.tests.base import PASSWORD, ApiTestCase, day
 
 
@@ -299,8 +300,11 @@ class TestServingTheFrontend(unittest.TestCase):
         (dist / "assets" / "app.js").write_text("console.log(1)")
         (dist / "favicon.svg").write_text("<svg/>")
         (root / "secret.txt").write_text("secret")
-        self.client = TestClient(create_app(Settings(
-            database_path=str(root / "t.db"), frontend_dir=str(dist), password_iterations=1000)))
+        url = dbtest.reset_database()
+        app = create_app(Settings(database_url=url, frontend_dir=str(dist),
+                                  password_iterations=1000, db_pool_max=2))
+        self.addCleanup(app.state.pool.close)
+        self.client = TestClient(app)
 
     def tearDown(self):
         self._folder.cleanup()

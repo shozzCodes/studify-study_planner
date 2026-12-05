@@ -8,3 +8,6 @@ data/
 .env
 frontend/node_modules/
 e2e/screenshots/
+.env.local
+frontend/.env
+frontend/.env.local

@@ -14,9 +14,16 @@ Theme = Literal["light", "dark", "system"]
 WeekStart = Literal["monday", "sunday"]
 
 
+def _safe_text(value):
+    from backend.repos.common import has_forbidden_characters
+    if has_forbidden_characters(value):
+        raise ValueError("Contains characters that are not allowed.")
+    return value
+
+
 def text(minimum, maximum):
     return Annotated[str, StringConstraints(strip_whitespace=True, min_length=minimum,
-                                            max_length=maximum)]
+                                            max_length=maximum), AfterValidator(_safe_text)]
 
 
 def _check_date(value):
@@ -44,7 +51,8 @@ def _check_username(value):
 IsoDate = Annotated[str, AfterValidator(_check_date)]
 Clock = Annotated[str, AfterValidator(_check_time)]
 Username = Annotated[str, AfterValidator(_check_username)]
-Password = Annotated[str, StringConstraints(min_length=8, max_length=128)]
+Password = Annotated[str, StringConstraints(min_length=8, max_length=128),
+                     AfterValidator(_safe_text)]
 
 
 def minutes(low, high):
@@ -82,13 +90,16 @@ class RegisterIn(Body):
     display_name: text(0, 60) = ""
 
 
+Secret = Annotated[str, StringConstraints(min_length=1, max_length=128), AfterValidator(_safe_text)]
+
+
 class LoginIn(Body):
     username: text(1, 64)
-    password: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    password: Secret
 
 
 class PasswordChangeIn(Body):
-    current_password: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    current_password: Secret
     new_password: Password
 
 

@@ -1,9 +1,10 @@
 import {
-  BarChart3, BookOpen, CalendarClock, CalendarDays, GraduationCap, LayoutDashboard, ListChecks,
+  BarChart3, BookOpen, CalendarClock, CalendarDays, LayoutDashboard, ListChecks,
   LogOut, Menu, Settings,
 } from "lucide-react";
 import * as React from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Brand, APP_NAME, DEFAULT_TITLE } from "@/components/brand";
 import { NewMenu } from "@/components/new-menu";
 import { Button } from "@/components/ui/button";
 import { Drawer } from "@/components/ui/dialog";
@@ -19,15 +20,6 @@ const NAV = [
   { to: "/analytics", label: "Analytics", icon: BarChart3 },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
-
-function Brand() {
-  return (
-    <div className="flex items-center gap-2.5 px-2">
-      <div className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground"><GraduationCap className="size-4" /></div>
-      <span className="text-[15px] font-semibold tracking-tight">Study Planner</span>
-    </div>
-  );
-}
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const me = useMe().data;
@@ -67,10 +59,21 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
+const PAGE_TITLES: Record<string, string> = Object.fromEntries(
+  [["", "Dashboard"], ...NAV.slice(1).map(({ to, label }) => [to.slice(1), label])],
+);
+
 export function AppShell() {
   const [drawer, setDrawer] = React.useState(false);
   const location = useLocation();
   React.useEffect(() => { window.scrollTo(0, 0); }, [location.pathname]);
+
+  // Browser tab title: "Tasks · Studify" (subject pages count as "Subjects").
+  React.useEffect(() => {
+    const page = PAGE_TITLES[location.pathname.split("/")[1] ?? ""];
+    document.title = page ? `${page} · ${APP_NAME}` : DEFAULT_TITLE;
+    return () => { document.title = DEFAULT_TITLE; };
+  }, [location.pathname]);
 
   return (
     <div className="min-h-screen md:grid md:grid-cols-[232px_1fr]">

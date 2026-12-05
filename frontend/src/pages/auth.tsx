@@ -1,5 +1,5 @@
-import { GraduationCap } from "lucide-react";
 import * as React from "react";
+import { APP_NAME, LogoMark, TAGLINE } from "@/components/brand";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Segmented } from "@/components/ui/form";
@@ -35,9 +35,9 @@ export default function AuthPage() {
     <div className="flex min-h-screen items-center justify-center bg-muted/40 p-4">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground"><GraduationCap className="size-6" /></div>
-          <h1 className="text-xl font-semibold tracking-tight">Study Planner</h1>
-          <p className="mt-1 text-[13px] text-muted-foreground">Tasks, study sessions and subjects in one place.</p>
+          <LogoMark className="mb-3 size-12" />
+          <h1 className="text-2xl font-semibold tracking-tight">{APP_NAME}</h1>
+          <p className="mt-1 text-[13px] text-muted-foreground">{TAGLINE}</p>
         </div>
         <Card className="p-6">
           <Segmented<"login" | "register"> label="Account" value={mode} onChange={switchMode} className="mb-5 w-full [&>button]:flex-1"

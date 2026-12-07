@@ -1,5 +1,4 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "node scripts/check-vercel-config.mjs && npm run build",
   "rewrites": [
     { "source": "/api/:path*", "destination": "https://studify-study-planner.onrender.com/api/:path*" },

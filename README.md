@@ -25,14 +25,23 @@ You need Python 3.11 or newer and a [Neon](https://neon.com) project. Node.js 20
 
 ### 1. Create two Neon branches
 
-In the Neon console, open your project and create two branches from `main`: **`dev`** (what you run the app on) and **`test`** (used only by the automated tests, which erase it). The free plan allows several branches per project. Keep `main` for your real data later.
+In the Neon console open your project, choose **Branches** in the sidebar, then **New branch**. Create two branches from your default branch (named `production` if you created the project in the Console, `main` otherwise):
+
+- **`dev`**: what you run the app on.
+- **`test`**: used only by the automated tests, which erase it.
+
+For both branches leave **Current data** selected, and **untick "Automatically delete branch after"**. The Console ticks it by default (1 day), which would delete the branch for you. Create them while the default branch is still empty (keep it empty until deployment), so both start with no data.
+
+A new branch starts with the same database role and password as its parent. If you want each branch to have its own password, open the branch, go to **Roles**, choose **Reset password**, and copy the new connection string afterwards.
 
 ### 2. Get the connection strings
 
-For each branch use the **Connect** button and pick the branch, database and role. Neon gives two kinds of string for the same database (the exact wording in the console may differ slightly):
+Click **Connect** in the Console nav. In the **Connect to your branch** modal choose the branch, database and role, then copy the plain connection string (it starts with `postgresql://`, not `psql ...`, and has no quotes). The **Connection pooling** toggle decides which kind you get:
 
-- **Pooled** (the host name contains `-pooler`): used by the running app.
-- **Direct** (no `-pooler`): used by migrations and the tests.
+- **Pooled** (toggle on, the default; the host name contains `-pooler`): used by the running app.
+- **Direct** (toggle off; no `-pooler`): used by migrations and the tests.
+
+If the password appears as asterisks, use the copy button instead of selecting the text. Do this once for `dev` (both kinds) and once for `test` (direct).
 
 ### 3. Create your `.env`
 
@@ -65,6 +74,20 @@ python -m uvicorn backend.main:create_app --factory --port 8000
 Open <http://127.0.0.1:8000>. API docs (development only): <http://127.0.0.1:8000/api/docs>.
 
 `check_db` also shows how long a round trip takes. If the first connection is slow, that is Neon waking a sleeping database; it suspends after a few minutes without use.
+
+### If something goes wrong
+
+| What you see | Likely cause and fix |
+|---|---|
+| `DATABASE_URL is not set` | `.env` is missing, in the wrong folder (it belongs next to `requirements.txt`), or Notepad saved it as `.env.txt` (check with `dir .env*`). |
+| `must start with postgresql://` | You copied a `psql '...'` command. Paste only the URL. |
+| `FAILED: password authentication failed` | The password in `.env` is stale (after a reset) or was copied as asterisks. Copy the string again. |
+| `FAILED: ... could not translate host name` or a timeout | A typo in the host name, no internet, or a firewall blocking port 5432. |
+| `note: this is a DIRECT Neon URL ...` | The two strings are swapped: `DATABASE_URL` should be the pooled one. |
+| `... points at the same database as DATABASE_URL` | `TEST_DATABASE_URL` is the dev string. Use the `test` branch. |
+| `this database already holds N user(s)` | The `test` branch was copied from a branch that has users. Delete it and create a new `test` branch from the empty default branch. |
+| First connection takes a few seconds | Neon is waking a sleeping database. Normal. |
+| A branch disappeared | It was created with auto-delete ticked. Create it again with the box unticked. |
 
 ## Migrations
 
@@ -132,7 +155,7 @@ backend/
   repos/             all SQL, one module per area
   routers/           HTTP endpoints (thin: validate, call a repo, return JSON)
   tests/             backend tests (database tests need TEST_DATABASE_URL)
-frontend/            React app (src/pages, src/components, src/lib)
+frontend/            React app (src/pages, src/components, src/lib), vercel.json, scripts/
 e2e/                 optional browser test
 ```
 
@@ -163,9 +186,33 @@ The browser sends its own local date as `today`, so "today", "overdue" and strea
 - **Dates are stored as ISO text** (`2026-12-05`), which sorts and compares correctly and keeps the API unchanged.
 - **Security.** Passwords are hashed with PBKDF2-HMAC-SHA256 and a per-user salt; session tokens are random and only their hash is stored; cookies are `HttpOnly` and `SameSite=Lax`; all SQL is parameterised; task text is never inserted as HTML; repeated failed logins are throttled (in memory, per process); a strict Content-Security-Policy is sent.
 
-## Deployment (planned, not yet done)
+## Deployment
 
-The intended layout is the React app on Vercel and this API on a separate host, with Vercel forwarding `/api/*` to the API so the browser only ever talks to one address (first-party cookies, no CORS needed). Whatever hosts the API must run `python -m uvicorn backend.main:create_app --factory --host 0.0.0.0 --port <port>`, run `python -m backend.migrate` against the direct URL as a release step, receive the environment variables above (with `APP_ENV=production`), and be placed in the same region as the Neon database.
+```
+Browser ──► Vercel (React app; forwards /api/*) ──► FastAPI host ──► Neon (pooled URL)
+```
+
+The browser only ever talks to the Vercel address. Vercel serves the React app and forwards `/api/*` to the backend, so cookies stay first-party and no CORS is needed. Put the backend in the **same region as the Neon database** (every page makes several queries; distance multiplies the delay).
+
+### Backend (any host that runs Python)
+
+| Setting | Value |
+|---|---|
+| Build command | `pip install -r requirements.txt` |
+| Start command | `python -m uvicorn backend.main:create_app --factory --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips "*"` |
+| Health check path | `/api/health` (does not touch the database; `/api/health/ready` does) |
+| Environment | `DATABASE_URL` (pooled Neon URL), `APP_ENV=production`, optionally `DB_POOL_MAX` |
+
+- `--proxy-headers --forwarded-allow-ips "*"` makes the app trust the host's HTTPS proxy. Without it, redirects point at `http://` addresses (tested). Use `"*"` only when the app is reachable solely through the host's proxy.
+- `APP_ENV=production` forces Secure cookies, turns on the HSTS header and hides `/api/docs`.
+- Run `python -m backend.migrate` against the production branch's **direct** URL from your own machine before the first start and after any update that adds a migration (the app refuses to start while migrations are pending).
+- The backend also serves `frontend/dist` if that folder exists. For an API-only host, leave the folder out or set `FRONTEND_DIR` to a path that does not exist.
+
+### Frontend (Vercel)
+
+- Import the repository and set **Root Directory** to `frontend`. No environment variables are needed.
+- Open `frontend/vercel.json` and replace `REPLACE-WITH-YOUR-BACKEND-HOST` with the backend's host name. The build runs `scripts/check-vercel-config.mjs` first and fails with a clear message if it is still the placeholder.
+- To call the backend directly instead (different address, CORS), set `VITE_API_BASE_URL=https://your-backend/api` for the Vercel build, set `CORS_ALLOWED_ORIGINS=https://your-app.vercel.app` on the backend, and add the backend address to `connect-src` in the Content-Security-Policy in `vercel.json`. Browsers increasingly block cookies between unrelated domains, so the rewrite above is the safer choice.
 
 ## Known limitations
 

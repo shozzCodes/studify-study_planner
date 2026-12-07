@@ -8,7 +8,7 @@ from backend.config import Settings
 from backend.main import create_app
 from backend.migrate import migrate
 from backend.tests import dbtest
-from backend.tests.base import ApiTestCase
+from backend.tests.base import PASSWORD, ApiTestCase
 
 
 def with_schema(url, schema):
@@ -38,6 +38,44 @@ class TestHealthAndHeaders(ApiTestCase):
         self.assertEqual(production.get("/api/docs").status_code, 404)
         self.assertEqual(production.get("/api/openapi.json").status_code, 404)
         self.assertEqual(production.get("/api/health").status_code, 200)
+
+
+class TestProductionMode(ApiTestCase):
+    """What a real host does: it provides environment variables, nothing else."""
+
+    def production_client(self, **extra_env):
+        env = {"DATABASE_URL": self.url, "APP_ENV": "production", "DB_POOL_MAX": "4", **extra_env}
+        settings = Settings.from_env(env=env)
+        app = create_app(Settings(**{**settings.__dict__, "password_iterations": 1000}))
+        self.addCleanup(app.state.pool.close)
+        return TestClient(app)
+
+    def test_production_switches_all_apply_from_environment_variables(self):
+        client = self.production_client()
+        self.assertEqual(client.get("/api/docs").status_code, 404)
+        self.assertEqual(client.get("/api/openapi.json").status_code, 404)
+        health = client.get("/api/health")
+        self.assertEqual(health.headers["strict-transport-security"], "max-age=31536000")
+        self.assertEqual(health.headers["cache-control"], "no-store")
+        self.assertIn("frame-ancestors 'none'", health.headers["content-security-policy"])
+
+    def test_session_cookie_is_secure_in_production(self):
+        client = self.production_client()
+        login = client.post("/api/auth/login", json={"username": "alice", "password": PASSWORD})
+        self.assertEqual(login.status_code, 200)
+        cookie = login.headers["set-cookie"].lower()
+        for flag in ("secure", "httponly", "samesite=lax", "path=/"):
+            self.assertIn(flag, cookie)
+        self.assertNotIn("domain=", cookie)               # host-only cookie: never shared with other hosts
+
+    def test_development_does_not_send_hsts_or_secure_cookies(self):
+        health = self.anonymous().get("/api/health")
+        self.assertNotIn("strict-transport-security", health.headers)
+        login = self.anonymous().post("/api/auth/login", json={"username": "alice", "password": PASSWORD})
+        self.assertNotIn("secure", login.headers["set-cookie"].lower().replace("httponly", ""))
+
+    def test_docs_can_be_turned_back_on_in_production(self):
+        self.assertEqual(self.production_client(ENABLE_DOCS="true").get("/api/docs").status_code, 200)
 
 
 class TestCors(ApiTestCase):

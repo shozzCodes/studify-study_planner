@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Segmented, Select } from "@/components/ui/form";
 import { DURATION_PRESETS } from "@/lib/constants";
-import { ApiError } from "@/lib/api";
+import { ApiError, apiUrl } from "@/lib/api";
 import { useAuth, useChangePassword, useMe, useUpdateSettings } from "@/lib/hooks";
 import { errorMessage } from "@/lib/task-actions";
 import type { Theme, WeekStart } from "@/lib/types";
@@ -120,7 +120,7 @@ export default function SettingsPage() {
 
         <Section title="Your data" description="Download a copy of everything, or sign out of this device.">
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" asChild><a href="/api/export" download><Download />Export data (JSON)</a></Button>
+            <Button variant="outline" asChild><a href={apiUrl("/export")} download><Download />Export data (JSON)</a></Button>
             <Button variant="outline" onClick={() => logout.mutate()}><LogOut />Log out</Button>
           </div>
         </Section>

@@ -9,12 +9,29 @@ export class ApiError extends Error {
   }
 }
 
+import { DEFAULT_API_BASE, isCrossOrigin, resolveApiBase } from "./api-base";
+
+function configuredBase(): string {
+  try {
+    return resolveApiBase(import.meta.env.VITE_API_BASE_URL);
+  } catch (error) {
+    // A mistake in the setting should be loud in the console, but must not blank the app.
+    console.error(error instanceof Error ? error.message : error);
+    return DEFAULT_API_BASE;
+  }
+}
+
+export const API_BASE = configuredBase();
+
+/** Full address of an API path, for places that need a URL (such as a download link). */
+export const apiUrl = (path: string) => `${API_BASE}${path}`;
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, {
+    response = await fetch(apiUrl(path), {
       method,
-      credentials: "same-origin",
+      credentials: isCrossOrigin(API_BASE) ? "include" : "same-origin",
       headers: body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });

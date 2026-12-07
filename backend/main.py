@@ -77,6 +77,9 @@ def create_app(settings=None):
         if request.url.path.startswith("/api/"):
             # Account data must never be stored by a browser cache or a CDN such as Vercel's.
             response.headers.setdefault("Cache-Control", "no-store")
+        if settings.app_env == "production":
+            # Tell browsers to use HTTPS only for this host (a year).
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return response
 
     if settings.cors_allowed_origins:       # off unless the frontend calls the API cross-origin

@@ -1,6 +1,6 @@
 import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as React from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { DialogsProvider } from "@/components/forms";
@@ -13,6 +13,7 @@ import AnalyticsPage from "@/pages/analytics";
 import AuthPage from "@/pages/auth";
 import CalendarPage from "@/pages/calendar";
 import DashboardPage from "@/pages/dashboard";
+import LandingPage from "@/pages/landing";
 import PlannerPage from "@/pages/planner";
 import SettingsPage from "@/pages/settings";
 import SubjectDetailPage from "@/pages/subject-detail";
@@ -31,6 +32,7 @@ const queryClient: QueryClient = new QueryClient({
 
 function Gate() {
   const me = useMe();
+  const { pathname } = useLocation();
   const theme = me.data?.settings.theme ?? storedTheme();
 
   React.useEffect(() => {
@@ -41,6 +43,9 @@ function Gate() {
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
   }, [theme]);
+
+  // Visitors see the landing page at once, without waiting for the server.
+  if (pathname === "/" && !me.data) return <LandingPage />;
 
   if (me.isPending) {
     return <div className="flex min-h-screen items-center justify-center"><Spinner className="size-6" /></div>;

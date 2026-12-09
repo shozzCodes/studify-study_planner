@@ -1,0 +1,26 @@
+# HANDOVER
+
+Last updated: 2026-12-09 by Agent-01
+
+## What was done this session
+- Analysed the GitIngest snapshot (backend, migrations, repos, routers, security, test harness, frontend core, focus timer, deploy config).
+- Created `CLAUDE.md` and `coordination/*` (this folder).
+- No application code was modified. Nothing was run (no repo checkout, no database access).
+
+## Update: TASK 01 scoped (2026-12-09)
+Owner assigned: replace "Plan Session" with "Focus Timer", and said NOT to implement until told. Agent-01 mapped the impact, asked four questions, and recorded the answers and a full plan in `TASK_01_replace_plan_session_with_focus_timer.md`. Read that file before touching sessions, the planner page, the focus timer, or insights. Wait for the owner's go, then begin at P0. Confirm the three assumptions A1/A2/A3 with the owner early (A2 changes how the timer persists).
+
+## What the next agent must know
+- Live vs legacy code split: see `CLAUDE.md`. Easy to get wrong, since both stacks sit under `backend/`.
+- Do not trust the test suite as-is (CURRENT_STATUS issue 1). Run it first and note what really fails before changing anything.
+- Test DB is erased on every test; needs `TEST_DATABASE_URL` marked via `prepare_test_db`.
+- Query counts per request are test-enforced; keep them fixed.
+
+## Where to look
+- Adding an endpoint: `schemas.py` -> `repos/<area>.py` -> `routers/<area>.py`, then `frontend/src/lib/types.ts` + `hooks.ts`.
+- Schema change: new `backend/migrations/NNN_*.sql`.
+- Frontend pages: `frontend/src/pages/`; shared UI: `components/` and `components/ui/`.
+
+## Blockers / questions for the owner
+- Delete the legacy layer and stale tests, or keep it for coursework? (D-008)
+- Is there a root `.env.example`, `.gitignore`, or CI that the ingest left out?

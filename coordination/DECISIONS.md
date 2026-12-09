@@ -1,0 +1,16 @@
+# DECISIONS
+
+Format: ID, status, decision, reason. Append new entries; do not rewrite history.
+D-001 to D-007 were inferred by Agent-01 from README and code comments, not from a decision log.
+
+- D-001 [in force] Plain SQL with psycopg, no ORM. Fixed, reviewable query counts.
+- D-002 [in force] Dates/timestamps stored as ISO text. Sorts and compares as strings; carried over from the SQLite era.
+- D-003 [in force] Autocommit connections, explicit `conn.transaction()` where needed. One round trip per read on a cloud DB.
+- D-004 [in force] Fixed number of queries per request, enforced by `test_query_counts.py`.
+- D-005 [in force] Soft-delete tasks (`deleted_at`) to support Undo; restore keeps the same ID; purge after 1 day.
+- D-006 [in force] No keep-alive pings; pool min=0 so Neon can sleep (free plan compute hours).
+- D-007 [in force] Frontend served via Vercel rewrite of `/api/*` to the backend, so cookies stay first-party and CORS stays off. Cross-origin is optional via `VITE_API_BASE_URL` + `CORS_ALLOWED_ORIGINS`.
+- D-009 [DECIDED by owner 2026-12-09] "Plan Session" scheduling is removed entirely; the Focus Timer is the only way to log study time. Planner page becomes a Focus page. Existing completed sessions are kept as history; planned ones are deleted by migration 002. Scope is full (UI + API + schema). Details: `TASK_01_replace_plan_session_with_focus_timer.md`.
+- D-010 [PROPOSED by Agent-01, owner may override] The timer writes one DB row when finished, not when started (state stays in localStorage while running). Removes the need to delete a half-created session on discard.
+- D-011 [PROPOSED by Agent-01, owner may override] Keep table `study_sessions` and route `/api/sessions` names; only the UI says "focus". Avoids a rename migration and wide churn.
+- D-008 [PENDING, owner decision] Legacy layer (`backend/api|repository|services|models|structures|algorithms`, `frontend/app.js` and `style.css`) and the stale tests: delete, or keep as coursework? Agent recommendation: remove from the live repo (or move to an `archive/` folder) and fix or delete the tests that depend on it, after running the suite to confirm what fails.

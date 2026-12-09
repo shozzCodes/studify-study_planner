@@ -58,3 +58,44 @@ TASK 01 (Plan Session -> Focus Timer): see `coordination/TASK_01_replace_plan_se
 ## Rules for agents
 - Do not touch legacy code without a decision logged in DECISIONS.md.
 - Update CURRENT_STATUS.md and HANDOVER.md at the end of every work session.
+
+## Development Execution Rules
+
+You must follow an incremental development workflow.
+
+### Rule 1: One Task at a Time
+- Never attempt to implement an entire feature in one response or development cycle.
+- Divide large features into small, independent tasks.
+- Work ONLY on the currently approved task.
+- Do not start subsequent tasks automatically.
+
+### Rule 2: Mandatory Checkpoints
+
+Follow this sequence:
+
+1. Analyze: Understand the requested feature.
+2. Plan: Divide it into small implementation tasks.
+3. Wait: Present the plan and wait for approval.
+4. Implement: Execute only the approved task.
+5. Verify: Test the changes made in that task.
+6. Report: Summarize changes and remaining work.
+7. Handover: Update coordination/HANDOVER.md.
+
+### Rule 3: Scope Restrictions
+- Do not modify unrelated components.
+- Do not introduce additional features.
+- Do not perform unnecessary refactoring.
+- Avoid creating unnecessary files.
+- Do not implement future tasks without approval.
+
+### Rule 4: Token Efficiency
+- Keep explanations concise.
+- Inspect only relevant files.
+- Avoid repeatedly analyzing the entire repository.
+- Reuse previously established project context.
+- Do not generate lengthy documentation unless requested.
+
+### Rule 5: Completion
+After completing the approved task, STOP.
+
+Wait for the next instruction.

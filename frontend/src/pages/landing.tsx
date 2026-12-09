@@ -1,6 +1,11 @@
 import { BarChart3, BookOpen, CalendarClock, CalendarDays, ListChecks, Menu, Target, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import dashboardShot from "@/assets/shot-dashboard.webp";
+import analyticsShot from "@/assets/shot-analytics.webp";
+import calendarShot from "@/assets/shot-calendar.webp";
+import subjectsShot from "@/assets/shot-subjects.webp";
+import tasksShot from "@/assets/shot-tasks.webp";
 import { Brand, TAGLINE } from "@/components/brand";
 
 const NAV = [["Home", "home"], ["Features", "features"], ["How It Works", "how-it-works"], ["About", "about"], ["Contact", "contact"]] as const;
@@ -92,16 +97,81 @@ function StudyScene({ className = "" }: { className?: string }) {
   );
 }
 
+const TOUR = [
+  { img: dashboardShot, title: "Dashboard", text: "Your day at a glance as soon as you sign in.", points: ["Open and completed task counts", "Study time and day streak", "Weekly activity and subject progress"] },
+  { img: tasksShot, title: "Tasks", text: "Everything you need to get done, in one list.", points: ["Search by task", "Filter by status, subject, priority and category", "Sort by due date"] },
+  { img: calendarShot, title: "Calendar", text: "Deadlines and study sessions side by side.", points: ["Month and week views", "Upcoming deadlines panel", "Add tasks or plan sessions from the page"] },
+  { img: subjectsShot, title: "Subjects", text: "A card for every course or topic.", points: ["Color coding", "Open and done task counts", "Time studied and progress"] },
+  { img: analyticsShot, title: "Analytics", text: "Learn how your study habits are going.", points: ["7, 30 and 90 day ranges", "Completion and on-time rates", "Study time by subject"] },
+];
+
+// The section currently under the navbar.
+function useActiveSection() {
+  const [active, setActive] = useState<string>("home");
+  useEffect(() => {
+    const update = () => {
+      let current = "home";
+      for (const [, id] of NAV) {
+        const el = document.getElementById(id);
+        if (el && el.getBoundingClientRect().top <= 140) current = id;
+      }
+      // The last section may be too short to ever reach the top.
+      if (window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) current = "contact";
+      setActive(current);
+    };
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+  return active;
+}
+
 function Navbar() {
   const [open, setOpen] = useState(false);
+  const active = useActiveSection();
+  const nav = useRef<HTMLElement>(null);
+  const [atTop, setAtTop] = useState(true);
+  // Over the navy hero the bar uses white text; the open mobile menu stays light.
+  const onHero = active === "home" && !open;
+  const tone = !onHero ? "border-border/50 bg-background/70 backdrop-blur-lg"
+    : atTop ? "border-transparent bg-transparent text-white" : "border-white/10 bg-[#141a45]/80 text-white backdrop-blur-lg";
+
+  useEffect(() => {
+    const update = () => setAtTop(window.scrollY < 10);
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    return () => window.removeEventListener("scroll", update);
+  }, []);
+  const [bar, setBar] = useState({ left: 0, width: 0 });
+
+  useEffect(() => {
+    const move = () => {
+      const link = nav.current?.querySelector<HTMLElement>(`[href="#${active}"]`);
+      if (link) setBar({ left: link.offsetLeft, width: link.offsetWidth });
+    };
+    move();
+    void document.fonts?.ready.then(move);
+    window.addEventListener("resize", move);
+    return () => window.removeEventListener("resize", move);
+  }, [active]);
+
   const links = NAV.map(([label, id]) => (
-    <a key={id} href={`#${id}`} onClick={() => setOpen(false)} className="py-2 text-sm text-muted-foreground hover:text-foreground">{label}</a>
+    <a key={id} href={`#${id}`} onClick={() => setOpen(false)} aria-current={active === id ? "location" : undefined}
+      className={`py-2 text-sm font-medium transition-colors ${onHero ? "text-white/80 hover:text-white aria-[current]:text-white" : "text-muted-foreground hover:text-foreground aria-[current]:text-foreground"}`}>{label}</a>
   ));
+
   return (
-    <header className="sticky top-0 z-20 border-b border-border bg-background" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+    <header className={`sticky top-0 z-20 border-b transition-colors duration-300 ${tone}`} onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
       <div className={`${container} flex h-16 items-center justify-between gap-3`}>
         <Brand />
-        <nav aria-label="Main" className="hidden gap-7 md:flex">{links}</nav>
+        <nav ref={nav} aria-label="Main" className="relative hidden gap-7 md:flex">
+          {links}
+          <span aria-hidden className="absolute bottom-0 h-0.5 rounded-full bg-[#fbbf24] motion-safe:transition-all motion-safe:duration-300" style={bar} />
+        </nav>
         <div className="flex items-center gap-2">
           <Link to="/login" className={primary}>Get Started</Link>
           <button type="button" className="rounded-lg p-2 md:hidden" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -109,7 +179,7 @@ function Navbar() {
           </button>
         </div>
       </div>
-      {open && <nav aria-label="Mobile" className="flex flex-col border-t border-border px-5 py-2 md:hidden">{links}</nav>}
+      {open && <nav aria-label="Mobile" className="flex flex-col border-t border-border px-5 py-2 md:hidden [&_[aria-current]]:underline [&_[aria-current]]:decoration-2 [&_[aria-current]]:underline-offset-8">{links}</nav>}
     </header>
   );
 }
@@ -149,7 +219,7 @@ export default function LandingPage() {
       <style>{CSS}</style>
       <Navbar />
       <main>
-        <div className="bg-[#141a45] text-white">
+        <div className="-mt-[65px] pt-[65px] bg-[#141a45] bg-[radial-gradient(circle_at_15%_20%,#3b5bdb66,transparent_40%),radial-gradient(circle_at_85%_75%,#ec489944,transparent_40%),radial-gradient(#ffffff18_1px,transparent_1px)] bg-[length:100%_100%,100%_100%,22px_22px] text-white">
           <section id="home" data-reveal className={`${section} text-center`}>
             <div className="grid items-center gap-10 text-left md:grid-cols-2">
               <div>
@@ -181,7 +251,7 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section id="how-it-works" className="scroll-mt-16 bg-primary-soft">
+        <section id="how-it-works" className="scroll-mt-16 bg-primary-soft bg-[radial-gradient(#3b5bdb26_1px,transparent_1px)] bg-[length:22px_22px]">
           <div data-reveal className={`${container} relative isolate py-20`}>
             <Art name="cap" className="right-2 top-4" />
             <h2 className={heading}>How it works</h2>
@@ -197,14 +267,23 @@ export default function LandingPage() {
           </div>
         </section>
 
-        <section id="about" data-reveal className={`relative isolate ${section} grid gap-8 md:grid-cols-2`}>
-          <Art name="clock" className="left-1/4 bottom-0" />
-          <div className="rounded-3xl bg-[#141a45] p-6"><StudyScene /></div>
-          <div className="space-y-4 self-center text-muted-foreground">
-            <h2 className={`${heading} text-foreground`}>Less scattered, more focused</h2>
-            <p>Coursework easily ends up spread across notebooks, chats and memory, and deadlines slip through.</p>
-            <p>Studify brings subjects, tasks, study sessions and progress together, so students can see what to do next. Your data is private to your account, and you can export it anytime.</p>
-          </div>
+        <section id="about" className={section}>
+          <div data-reveal><h2 className={`${heading} text-center`}>See Studify at work</h2></div>
+          {TOUR.map(({ img, title, text, points }, i) => (
+            <article key={title} data-reveal className="mt-16 grid items-center gap-8 md:grid-cols-5">
+              <div className={`rounded-2xl p-2 shadow-lg sm:p-3 md:col-span-3 ${TONES[i]} ${i % 2 ? "md:order-2" : ""}`}>
+                <a href={img} target="_blank" rel="noreferrer" aria-label={`Open the ${title} screenshot full size`}>
+                  <img src={img} alt={`Studify ${title} screen`} className="h-auto w-full rounded-lg bg-white transition-transform duration-500 motion-safe:hover:scale-[1.02]" />
+                </a>
+              </div>
+              <div className="md:col-span-2">
+                <h3 className="text-xl font-semibold">{title}</h3>
+                <p className="mt-2 text-muted-foreground">{text}</p>
+                <ul className="mt-4 space-y-2 text-sm">{points.map((point) => <li key={point}><span className="mr-2 text-primary">✓</span>{point}</li>)}</ul>
+              </div>
+            </article>
+          ))}
+          <p className="mt-12 text-center text-sm text-muted-foreground">Your data is private to your account, and you can export it anytime.</p>
         </section>
 
         <section id="contact" data-reveal className={section}>
@@ -218,7 +297,7 @@ export default function LandingPage() {
       </main>
 
       <footer className="border-t border-border">
-        <div className={`${container} flex flex-col gap-6 py-10 sm:flex-row sm:justify-between`}>
+        <div data-reveal className={`${container} flex flex-col gap-6 py-10 sm:flex-row sm:justify-between`}>
           <div>
             <Brand />
             <p className="mt-2 px-2 text-sm text-muted-foreground">A smart study planner for students.</p>

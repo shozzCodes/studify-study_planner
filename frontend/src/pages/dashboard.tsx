@@ -1,9 +1,10 @@
-import { CalendarClock, CheckCircle2, Flame, ListChecks, Plus, Target, BookOpen } from "lucide-react";
+import { CalendarClock, CheckCircle2, Flame, ListChecks, Plus, Target, BookOpen, Timer } from "lucide-react";
 import { Link } from "react-router-dom";
 import { QueryState } from "@/components/async";
 import { PageHeader } from "@/components/app-shell";
 import { LazyDayBars as DayBars } from "@/components/charts-lazy";
 import { ColorDot } from "@/components/chips";
+import { useFocus } from "@/components/focus";
 import { useDialogs } from "@/components/forms";
 import { SessionCard } from "@/components/session-card";
 import { TaskList } from "@/components/task-list";
@@ -123,6 +124,7 @@ export default function DashboardPage() {
   const today = useToday();
   const query = useDashboard(today);
   const { newTask, newSession, newSubject } = useDialogs();
+  const { active, openQuickStart } = useFocus();
   const first = me.display_name.split(" ")[0];
 
   return (
@@ -131,7 +133,8 @@ export default function DashboardPage() {
         title={`${greeting(new Date().getHours())}, ${first}`}
         description={formatLongDate(parseDay(today))}
         actions={<>
-          <Button onClick={() => newTask()}><Plus />New task</Button>
+          <Button onClick={() => openQuickStart()}><Timer />{active ? "Open timer" : "Start focus"}</Button>
+          <Button variant="outline" onClick={() => newTask()}><Plus />New task</Button>
           <Button variant="outline" onClick={() => newSession()}><CalendarClock />Plan session</Button>
           <Button variant="outline" onClick={newSubject}><BookOpen />New subject</Button>
         </>}

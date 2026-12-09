@@ -4,6 +4,7 @@ import * as React from "react";
 import { QueryState } from "@/components/async";
 import { PageHeader } from "@/components/app-shell";
 import { SubjectChip } from "@/components/chips";
+import { FocusStartButton } from "@/components/focus";
 import { useDialogs } from "@/components/forms";
 import { SessionCard } from "@/components/session-card";
 import { TaskList } from "@/components/task-list";
@@ -27,10 +28,13 @@ function WeekSession({ session, today }: { session: StudySession; today: string 
     <div className={cn("rounded-lg border bg-card p-2.5 text-xs", done && "bg-muted/50", missed && "border-destructive/40")}>
       <div className="flex items-center justify-between gap-1.5">
         <span className="font-medium tabular-nums">{formatTime(session.start_time)}</span>
-        <button type="button" role="checkbox" aria-checked={done} aria-label={done ? "Mark as planned" : "Mark as completed"} onClick={() => toggle(session)}
-          className={cn("flex size-4 shrink-0 items-center justify-center rounded border-[1.5px]", done ? "border-success bg-success text-white" : "border-input hover:border-success")}>
-          {done && <Check className="size-3" strokeWidth={3} aria-hidden />}
-        </button>
+        <span className="flex items-center gap-1">
+          <FocusStartButton session={session} iconOnly />
+          <button type="button" role="checkbox" aria-checked={done} aria-label={done ? "Mark as planned" : "Mark as completed"} onClick={() => toggle(session)}
+            className={cn("flex size-4 shrink-0 items-center justify-center rounded border-[1.5px]", done ? "border-success bg-success text-white" : "border-input hover:border-success")}>
+            {done && <Check className="size-3" strokeWidth={3} aria-hidden />}
+          </button>
+        </span>
       </div>
       <button type="button" onClick={() => editSession(session)} className="mt-1 block w-full text-left">
         <span className={cn("line-clamp-2 text-[13px] leading-snug", done && "text-muted-foreground line-through")}>{session.objective || session.subject?.name || "Study session"}</span>

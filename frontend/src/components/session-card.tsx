@@ -1,5 +1,6 @@
 import { Check, Clock } from "lucide-react";
 import { SubjectChip } from "@/components/chips";
+import { FocusStartButton } from "@/components/focus";
 import { useDialogs } from "@/components/forms";
 import { Badge } from "@/components/ui/card";
 import { endTime, formatMinutes, formatTime } from "@/lib/dates";
@@ -46,6 +47,7 @@ export function SessionCard({ session, today, showDate = false }: { session: Stu
           {missed && <Badge className="bg-destructive-soft text-destructive">Missed</Badge>}
         </div>
       </div>
+      <div className="shrink-0 self-center"><FocusStartButton session={session} /></div>
     </div>
   );
 }

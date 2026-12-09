@@ -3,6 +3,7 @@ import * as React from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AppShell } from "@/components/app-shell";
+import { FocusProvider } from "@/components/focus";
 import { DialogsProvider } from "@/components/forms";
 import { ConfirmProvider } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/card";
@@ -64,19 +65,21 @@ function Gate() {
   return (
     <ConfirmProvider>
       <DialogsProvider>
-        <Routes>
-          <Route element={<AppShell />}>
-            <Route index element={<DashboardPage />} />
-            <Route path="tasks" element={<TasksPage />} />
-            <Route path="planner" element={<PlannerPage />} />
-            <Route path="calendar" element={<CalendarPage />} />
-            <Route path="subjects" element={<SubjectsPage />} />
-            <Route path="subjects/:id" element={<SubjectDetailPage />} />
-            <Route path="analytics" element={<AnalyticsPage />} />
-            <Route path="settings" element={<SettingsPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
-        </Routes>
+        <FocusProvider>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route index element={<DashboardPage />} />
+              <Route path="tasks" element={<TasksPage />} />
+              <Route path="planner" element={<PlannerPage />} />
+              <Route path="calendar" element={<CalendarPage />} />
+              <Route path="subjects" element={<SubjectsPage />} />
+              <Route path="subjects/:id" element={<SubjectDetailPage />} />
+              <Route path="analytics" element={<AnalyticsPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Route>
+          </Routes>
+        </FocusProvider>
       </DialogsProvider>
     </ConfirmProvider>
   );

@@ -45,8 +45,9 @@ def seed(api):
              ("Email professor", "other", "low", None, None)]
     for t, c, p, due, s in tasks:
         api.post(BASE + "/api/tasks", data={"title": t, "category": c, "priority": p, "due_date": due, "subject_id": subs.get(s) if s else None})
-    for off, st, dur, s, o in [(0, "09:00", 45, "Data Structures", "Graph traversal notes"), (0, "14:30", 60, "Mathematics", "Practice integration"), (1, "10:00", 90, "Physics", "Lab prep")]:
-        api.post(BASE + "/api/sessions", data={"session_date": d(off), "start_time": st, "duration_minutes": dur, "subject_id": subs[s], "objective": o})
+    for off, st, dur, s, o in [(0, "09:00", 45, "Data Structures", "Graph traversal notes"), (0, "14:30", 60, "Mathematics", "Practice integration"), (-1, "10:00", 90, "Physics", "Lab prep")]:
+        # finished focus sessions: the timer logs one row when it is finished
+        api.post(BASE + "/api/sessions", data={"session_date": d(off), "start_time": st, "duration_minutes": dur, "actual_minutes": dur, "subject_id": subs[s], "objective": o})
 
 def run():
     with sync_playwright() as p:
@@ -117,29 +118,35 @@ def run():
         first = page.locator("main li").first
         expect(first).to_contain_text("Implement the AVL tree"); step("sort by title")
 
-        # ---- planner
-        page.get_by_role("link", name="Planner").click()
+        # ---- focus (the Focus Timer replaced "Plan session")
+        page.get_by_role("link", name="Focus").click()
         expect(page.get_by_text("Weekly goal")).to_be_visible()
+        expect(page.get_by_role("button", name="Plan session")).to_have_count(0)
         page.get_by_role("radio", name="Day").click()
-        expect(page.get_by_text("Graph traversal notes")).to_be_visible()
-        page.locator("main li").count()
-        page.get_by_role("checkbox", name="Mark session as completed").first.click()
-        expect(page.get_by_text("Session completed").last).to_be_visible(); step("planner: complete a session")
+        expect(page.get_by_text("Graph traversal notes")).to_be_visible(); step("focus: today's logged sessions")
         page.get_by_text("Practice integration").click()
         dlg = page.get_by_role("dialog")
-        dlg.get_by_label("Objective").fill("Practice integration by parts")
-        dlg.get_by_role("button", name="90m").click()
+        dlg.get_by_label("What you worked on").fill("Practice integration by parts")
+        dlg.get_by_label("Time studied (minutes)").fill("50")
         dlg.get_by_role("button", name="Save changes").click()
-        expect(page.get_by_text("Practice integration by parts")).to_be_visible(); step("planner: edit a session")
-        page.get_by_role("button", name="Plan session").first.click()
+        expect(page.get_by_text("Practice integration by parts")).to_be_visible(); step("focus: edit a logged session")
+        # Start the timer, fast-forward its banked time through storage, then finish and log it.
+        page.get_by_role("button", name="Start focus").first.click()
         dlg = page.get_by_role("dialog")
-        dlg.get_by_role("button", name="Plan session").click()          # defaults must be valid
-        expect(page.get_by_text("Session planned").last).to_be_visible(); step("planner: new session uses valid defaults")
-        page.get_by_role("button", name="Next day").click()
+        dlg.get_by_label("What will you work on?").fill("E2E timer run")
+        dlg.get_by_role("button", name="Start").click()
+        expect(page.get_by_role("timer")).to_be_visible(); step("focus: timer starts")
+        page.evaluate("""() => { const s = JSON.parse(localStorage.getItem('focus-timer')); s.bankedMs = 12 * 60000; s.runningSince = null;
+            const v = JSON.stringify(s); localStorage.setItem('focus-timer', v);
+            window.dispatchEvent(new StorageEvent('storage', { key: 'focus-timer', newValue: v })); }""")
+        page.get_by_role("button", name=re.compile(r"^Finish")).click()
+        expect(page.get_by_text(re.compile(r"^Logged")).last).to_be_visible()
+        expect(page.get_by_text("E2E timer run")).to_be_visible(); step("focus: finishing logs one session")
+        page.get_by_role("button", name="Previous day").click()
         expect(page.get_by_text("Lab prep")).to_be_visible()
         page.get_by_role("radio", name="Week").click()
-        expect(page.get_by_text("Lab prep")).to_be_visible(); step("planner: navigation and week view")
-        page.screenshot(path=SHOTS + "/20-planner-week.png", full_page=True)
+        expect(page.get_by_text("Lab prep")).to_be_visible(); step("focus: navigation and week view")
+        page.screenshot(path=SHOTS + "/20-focus-week.png", full_page=True)
 
         # ---- calendar
         page.get_by_role("link", name="Calendar").click()
@@ -209,8 +216,8 @@ def run():
         page.get_by_role("button", name="Save changes").click()
         expect(page.get_by_text("Must be between 15 and 1440 minutes.")).to_be_visible()
         page.get_by_label("Daily study goal (hours)").fill("2"); step("settings: server validation message shown")
-        page.get_by_role("link", name="Planner").click()
-        expect(page.get_by_text("SUN", exact=False).first).to_be_visible(); step("week start preference changes the planner")
+        page.get_by_role("link", name="Focus").click()
+        expect(page.get_by_text("SUN", exact=False).first).to_be_visible(); step("week start preference changes the Focus page")
         page.get_by_role("link", name="Settings").click()
         page.get_by_label("Current password").fill("wrong-password")
         page.get_by_label("New password").fill("brand-new-pass")
@@ -257,7 +264,7 @@ def run():
         mp.screenshot(path=SHOTS + "/31-mobile-menu.png")
         mp.get_by_role("link", name="Tasks").click()
         mp.wait_for_timeout(500)
-        for name, path in [("tasks", "/tasks"), ("planner", "/planner"), ("calendar", "/calendar"), ("analytics", "/analytics"), ("settings", "/settings"), ("subjects", "/subjects")]:
+        for name, path in [("tasks", "/tasks"), ("focus", "/focus"), ("calendar", "/calendar"), ("analytics", "/analytics"), ("settings", "/settings"), ("subjects", "/subjects")]:
             mp.goto(BASE + path); mp.wait_for_load_state("networkidle"); mp.wait_for_timeout(600)
             ok = mp.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
             mp.screenshot(path=f"{SHOTS}/32-mobile-{name}.png", full_page=True)

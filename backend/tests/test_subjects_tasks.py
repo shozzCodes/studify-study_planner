@@ -44,13 +44,12 @@ class TestSubjects(ApiTestCase):
         done = self.task(subject_id=subject["id"])
         self.task(subject_id=subject["id"])
         self.alice.patch(f"/api/tasks/{done['id']}", json={"completed": True})
-        session = self.session(subject_id=subject["id"], duration_minutes=60)
-        self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"})
-        self.session(subject_id=subject["id"])
+        self.session(subject_id=subject["id"], duration_minutes=60, actual_minutes=50)
+        self.session(subject_id=subject["id"], duration_minutes=30)
         stats = self.alice.get(f"/api/subjects/{subject['id']}").json()["stats"]
         self.assertEqual(stats, {"open_tasks": 1, "completed_tasks": 1, "total_tasks": 2,
-                                 "progress": 0.5, "study_minutes": 60,
-                                 "sessions_completed": 1, "sessions_planned": 1})
+                                 "progress": 0.5, "study_minutes": 80,
+                                 "sessions_completed": 2})
 
     def test_deleted_tasks_do_not_count(self):
         subject = self.subject()

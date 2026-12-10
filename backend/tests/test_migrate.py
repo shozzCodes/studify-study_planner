@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 import psycopg
+from psycopg.rows import dict_row
 
 from backend import migrate as m
 from backend.tests import dbtest
@@ -35,7 +36,7 @@ class MigrationTestCase(unittest.TestCase):
 class TestRealMigrations(MigrationTestCase):
     def test_initial_migration_builds_every_table(self):
         applied = m.migrate(self.url, **self.kw)
-        self.assertEqual(applied, ["001"])
+        self.assertEqual(applied, ["001", "002"])
         self.assertEqual(self.tables(), {"users", "auth_sessions", "subjects", "tasks",
                                          "study_sessions", "schema_migrations"})
 
@@ -44,9 +45,32 @@ class TestRealMigrations(MigrationTestCase):
         self.assertEqual(m.migrate(self.url, **self.kw), [])
 
     def test_status(self):
-        self.assertEqual(m.status(self.url, **self.kw), ([], ["001"]))
+        self.assertEqual(m.status(self.url, **self.kw), ([], ["001", "002"]))
         m.migrate(self.url, **self.kw)
-        self.assertEqual(m.status(self.url, **self.kw), (["001"], []))
+        self.assertEqual(m.status(self.url, **self.kw), (["001", "002"], []))
+
+    def test_focus_migration_keeps_completed_sessions_and_drops_planned_ones(self):
+        write(self.folder.name, {"001_initial.sql": (m.MIGRATIONS_DIR / "001_initial.sql").read_text()})
+        self.assertEqual(self.run_migrations(), ["001"])
+        with psycopg.connect(self.url, autocommit=True, row_factory=dict_row, **self.kw) as conn:
+            conn.execute("INSERT INTO users (username, password_hash, salt, created_at) "
+                         "VALUES ('u', 'h', 's', 'n')")
+            for when, status, actual in (("2026-12-01", "completed", 50), ("2026-12-02", "planned", None),
+                                         ("2026-12-03", "completed", None)):    # old data, no minutes
+                conn.execute(
+                    "INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, "
+                    "status, actual_minutes, created_at) VALUES (1, %s, '09:00', 40, %s, %s, 'n')",
+                    (when, status, actual))
+        self.assertEqual(m.migrate(self.url, **self.kw), ["002"])
+        with psycopg.connect(self.url, autocommit=True, row_factory=dict_row, **self.kw) as conn:
+            rows = conn.execute("SELECT session_date, actual_minutes FROM study_sessions "
+                                "ORDER BY session_date").fetchall()
+            self.assertEqual([(r["session_date"], r["actual_minutes"]) for r in rows],
+                             [("2026-12-01", 50), ("2026-12-03", 40)])
+            columns = {r["column_name"] for r in conn.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'study_sessions' AND table_schema = %s", (self.schema,))}
+            self.assertNotIn("status", columns)
 
 
 class TestRunnerBehaviour(MigrationTestCase):

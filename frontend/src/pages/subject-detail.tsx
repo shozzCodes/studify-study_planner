@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { QueryState } from "@/components/async";
 import { PageHeader } from "@/components/app-shell";
 import { ColorDot } from "@/components/chips";
+import { StartFocusButton } from "@/components/focus";
 import { useDialogs } from "@/components/forms";
 import { SessionCard } from "@/components/session-card";
 import { TaskList } from "@/components/task-list";
@@ -18,11 +19,11 @@ import { ApiError } from "@/lib/api";
 export default function SubjectDetailPage() {
   const id = Number(useParams().id);
   const today = useToday();
-  const { newTask, newSession, editSubject } = useDialogs();
+  const { newTask, editSubject } = useDialogs();
   const [show, setShow] = React.useState<"open" | "all">("open");
   const subject = useSubject(id);
   const tasks = useTasks({ subject_id: String(id), status: show, sort: "due_date", today }, Number.isInteger(id));
-  const sessions = useSessions({ subject_id: String(id), status: "planned", date_from: today }, Number.isInteger(id));
+  const sessions = useSessions({ subject_id: String(id) }, Number.isInteger(id));
 
   if (subject.isError && subject.error instanceof ApiError && subject.error.status === 404) {
     return (
@@ -42,13 +43,13 @@ export default function SubjectDetailPage() {
             actions={<>
               <Button variant="outline" onClick={() => editSubject(s)}><Pencil />Edit</Button>
               <Button onClick={() => newTask({ subject_id: s.id })}><Plus />Add task</Button>
-              <Button variant="outline" onClick={() => newSession({ subject_id: s.id })}>Plan session</Button>
+              <StartFocusButton subjectId={s.id} variant="outline" />
             </>}
           />
           <div className="mb-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
             <StatCard label="Open tasks" value={s.stats.open_tasks} />
             <StatCard label="Completed" value={s.stats.completed_tasks} tone="success" />
-            <StatCard label="Study time" value={formatMinutes(s.stats.study_minutes)} hint={`${s.stats.sessions_completed} sessions done`} />
+            <StatCard label="Study time" value={formatMinutes(s.stats.study_minutes)} hint={`${s.stats.sessions_completed} focus ${s.stats.sessions_completed === 1 ? "session" : "sessions"}`} />
             <StatCard label="Progress" value={`${Math.round(s.stats.progress * 100)}%`}
               hint={<ProgressBar className="mt-2" value={s.stats.progress} color={colorHex(s.color)} label="Task progress" />} />
           </div>
@@ -66,13 +67,13 @@ export default function SubjectDetailPage() {
               </div>
             </Card>
             <Card className="h-fit overflow-hidden">
-              <CardHeader title="Upcoming sessions" className="pb-3" />
+              <CardHeader title="Recent focus sessions" className="pb-3" />
               <div className="border-t">
                 <QueryState query={sessions} loading={<Skeleton className="m-4 h-16" />}>
                   {(list) => list.length === 0 ? (
-                    <EmptyState icon={<ListChecks />} title="Nothing planned" description="Plan a study session for this subject."
-                      action={<Button variant="outline" size="sm" onClick={() => newSession({ subject_id: s.id })}>Plan session</Button>} className="py-6" />
-                  ) : list.slice(0, 6).map((x) => <SessionCard key={x.id} session={x} today={today} showDate />)}
+                    <EmptyState icon={<ListChecks />} title="No focus sessions yet" description="Start a timer for this subject."
+                      action={<StartFocusButton subjectId={s.id} variant="outline" size="sm" />} className="py-6" />
+                  ) : [...list].reverse().slice(0, 6).map((x) => <SessionCard key={x.id} session={x} showDate />)}
                 </QueryState>
               </div>
             </Card>

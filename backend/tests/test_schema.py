@@ -29,8 +29,8 @@ class SchemaTestCase(unittest.TestCase):
 
     def session(self, user_id, subject_id=None):
         return self.conn.execute(
-            "INSERT INTO study_sessions (user_id, subject_id, session_date, start_time, duration_minutes, created_at) "
-            "VALUES (%s, %s, '2026-12-01', '09:00', 30, 'now') RETURNING id", (user_id, subject_id)).fetchone()["id"]
+            "INSERT INTO study_sessions (user_id, subject_id, session_date, start_time, duration_minutes, "
+            "actual_minutes, created_at) VALUES (%s, %s, '2026-12-01', '09:00', 30, 30, 'now') RETURNING id", (user_id, subject_id)).fetchone()["id"]
 
     def count(self, table):
         return self.conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"]
@@ -44,9 +44,10 @@ class TestConstraints(SchemaTestCase):
             "INSERT INTO users (username, password_hash, salt, created_at, week_starts_on) VALUES ('y','h','s','n','friday')",
             "INSERT INTO users (username, password_hash, salt, created_at, daily_goal_minutes) VALUES ('z','h','s','n',5)",
             f"INSERT INTO tasks (user_id, title, priority, created_at) VALUES ({uid}, 'T', 'urgent', 'n')",
-            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, created_at) VALUES ({uid}, 'd', 't', 4, 'n')",
-            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, created_at) VALUES ({uid}, 'd', 't', 481, 'n')",
-            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, status, created_at) VALUES ({uid}, 'd', 't', 30, 'done', 'n')",
+            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, actual_minutes, created_at) VALUES ({uid}, 'd', 't', 4, 30, 'n')",
+            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, actual_minutes, created_at) VALUES ({uid}, 'd', 't', 481, 30, 'n')",
+            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, actual_minutes, created_at) VALUES ({uid}, 'd', 't', 30, 4, 'n')",
+            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, actual_minutes, created_at) VALUES ({uid}, 'd', 't', 30, 481, 'n')",
         ]
         for sql in bad:
             with self.subTest(sql=sql[:60]):

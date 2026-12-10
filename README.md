@@ -1,6 +1,6 @@
 # Study Planner
 
-A study planner for students: tasks, study sessions, subjects, a calendar and progress analytics, in one web app.
+A study planner for students: tasks, a focus timer, subjects, a calendar and progress analytics, in one web app.
 
 - **Backend:** Python, FastAPI, PostgreSQL (Neon) through psycopg 3, plain SQL (no ORM)
 - **Frontend:** React, Vite, TypeScript, Tailwind CSS, Radix UI primitives (shadcn/ui style), Lucide icons, Recharts, TanStack Query
@@ -10,13 +10,13 @@ A study planner for students: tasks, study sessions, subjects, a calendar and pr
 
 | Area | What it does |
 |---|---|
-| Dashboard | Greeting, today's tasks and sessions, upcoming and overdue deadlines, weekly study chart, subject progress, day streak, daily goal progress |
+| Dashboard | Greeting, today's tasks and focus sessions, upcoming and overdue deadlines, weekly study chart, subject progress, day streak, daily goal progress |
 | Tasks | Create, edit, delete (with Undo), complete; description, priority, category, due date, subject; search, filters, sorting, grouping by due date |
-| Study planner | Plan sessions with subject, objective, date, time and duration; mark complete; day and week views with weekly goal progress |
-| Calendar | Month and week views showing task deadlines and sessions, a day panel for adding items, upcoming deadlines |
-| Subjects | Colour-coded subjects with description; per-subject tasks, sessions, study time and progress |
+| Focus timer | Start a timer (optionally for a subject and objective), pause and resume it, finish it to log the time as a focus session. The Focus page shows day and week views of logged sessions with goal progress. The timer survives reloads and syncs between tabs; time under 5 minutes is not logged |
+| Calendar | Month and week views showing task deadlines and logged focus sessions, a day panel for adding tasks, upcoming deadlines |
+| Subjects | Colour-coded subjects with description; per-subject tasks, focus sessions, study time and progress |
 | Analytics | 7, 30 or 90 day range: tasks completed, study time, completion rate, on-time rate, charts by day and by subject |
-| Settings | Display name, light/dark/system theme, week start, daily goal, default session length, change password, export all data as JSON |
+| Settings | Display name, light/dark/system theme, week start, daily goal, default focus length, change password, export all data as JSON |
 | Accounts | Register and log in; every user sees only their own data |
 
 ## Setup
@@ -170,7 +170,7 @@ Every `/api` response carries `Cache-Control: no-store`.
 | Account | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `PATCH /settings`, `POST /auth/change-password` |
 | Subjects | `GET/POST /subjects`, `GET/PATCH/DELETE /subjects/{id}` |
 | Tasks | `GET /tasks` (filters: `q`, `status`, `subject_id`, `priority`, `category`, `due_from`, `due_to`, `sort`, `order`), `POST /tasks`, `GET/PATCH/DELETE /tasks/{id}`, `POST /tasks/{id}/restore` |
-| Sessions | `GET /sessions` (filters: `date_from`, `date_to`, `subject_id`, `status`), `POST /sessions`, `GET/PATCH/DELETE /sessions/{id}` |
+| Focus sessions | `GET /sessions` (filters: `date_from`, `date_to`, `subject_id`), `POST /sessions` (one finished timer run: `session_date`, `start_time`, `duration_minutes`, `actual_minutes`, optional `subject_id` and `objective`), `GET/PATCH/DELETE /sessions/{id}` (PATCH can change `subject_id`, `objective`, `actual_minutes`) |
 | Insights | `GET /dashboard?today=`, `GET /analytics?days=&today=`, `GET /export` |
 | System | `GET /health` (process is up), `GET /health/ready` (database answers) |
 
@@ -217,6 +217,7 @@ The browser only ever talks to the Vercel address. Vercel serves the React app a
 ## Known limitations
 
 - No sharing between users and no password reset by email (there is no email service).
-- No recurring tasks or sessions.
+- No recurring tasks. Study time can only be logged with the focus timer (no manual entry and no scheduling of future sessions).
 - The login throttle is per process and resets on restart.
 - Session times are plain local times and are not converted between time zones.
+- A running timer lives in the browser (local storage), not on the server, so it can't be seen from another device until it is finished and logged.

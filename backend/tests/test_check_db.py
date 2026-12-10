@@ -22,7 +22,7 @@ class TestCheckDb(unittest.TestCase):
         code, text = self.run_main({"DATABASE_URL": url})
         self.assertEqual(code, 0, text)
         self.assertIn("round trip", text)
-        self.assertIn("Migrations: applied 001", text)
+        self.assertIn("Migrations: applied 001, 002", text)
         self.assertNotIn(url, text)
 
     def test_reports_failure_cleanly(self):

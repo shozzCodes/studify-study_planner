@@ -1,6 +1,6 @@
 import {
-  BarChart3, BookOpen, CalendarClock, CalendarDays, LayoutDashboard, ListChecks,
-  LogOut, Menu, Settings,
+  BarChart3, BookOpen, CalendarDays, LayoutDashboard, ListChecks,
+  LogOut, Menu, Settings, Timer,
 } from "lucide-react";
 import * as React from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 const NAV = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/tasks", label: "Tasks", icon: ListChecks },
-  { to: "/planner", label: "Planner", icon: CalendarClock },
+  { to: "/focus", label: "Focus", icon: Timer },
   { to: "/calendar", label: "Calendar", icon: CalendarDays },
   { to: "/subjects", label: "Subjects", icon: BookOpen },
   { to: "/analytics", label: "Analytics", icon: BarChart3 },

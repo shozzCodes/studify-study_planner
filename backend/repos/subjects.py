@@ -10,13 +10,9 @@ SELECT s.*,
                                   AND t.completed_on IS NULL)        AS open_tasks,
   (SELECT COUNT(*) FROM tasks t WHERE t.subject_id = s.id AND t.deleted_at IS NULL
                                   AND t.completed_on IS NOT NULL)    AS completed_tasks,
-  (SELECT COALESCE(SUM(COALESCE(ss.actual_minutes, ss.duration_minutes)), 0)
-     FROM study_sessions ss WHERE ss.subject_id = s.id AND ss.status = 'completed')
-                                                                     AS study_minutes,
-  (SELECT COUNT(*) FROM study_sessions ss WHERE ss.subject_id = s.id
-                                            AND ss.status = 'completed') AS sessions_completed,
-  (SELECT COUNT(*) FROM study_sessions ss WHERE ss.subject_id = s.id
-                                            AND ss.status = 'planned')   AS sessions_planned
+  (SELECT COALESCE(SUM(ss.actual_minutes), 0)
+     FROM study_sessions ss WHERE ss.subject_id = s.id)               AS study_minutes,
+  (SELECT COUNT(*) FROM study_sessions ss WHERE ss.subject_id = s.id) AS sessions_completed
 FROM subjects s
 """
 
@@ -32,7 +28,6 @@ def to_dict(row):
             "progress": round(row["completed_tasks"] / total, 4) if total else 0,
             "study_minutes": row["study_minutes"],
             "sessions_completed": row["sessions_completed"],
-            "sessions_planned": row["sessions_planned"],
         },
     }
 

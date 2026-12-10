@@ -38,7 +38,7 @@ export const useTasks = (filters: TaskFilters, enabled = true) =>
     enabled,
   });
 
-export interface SessionFilters { date_from?: string; date_to?: string; subject_id?: string; status?: "planned" | "completed" }
+export interface SessionFilters { date_from?: string; date_to?: string; subject_id?: string }
 
 export const useSessions = (filters: SessionFilters, enabled = true) =>
   useQuery({
@@ -95,18 +95,20 @@ export const useUpdateSubject = () =>
   useWrite(({ id, ...data }: { id: number } & SubjectInput) => api.patch<Subject>(`/subjects/${id}`, data));
 export const useDeleteSubject = () => useWrite((id: number) => api.del(`/subjects/${id}`));
 
-export interface SessionInput {
-  subject_id?: number | null;
-  objective?: string;
-  session_date?: string;
-  start_time?: string;
-  duration_minutes?: number;
-  status?: "planned" | "completed";
-  actual_minutes?: number | null;
+/** A finished Focus Timer run, as sent when the timer is finished. */
+export interface SessionCreate {
+  subject_id: number | null;
+  objective: string;
+  session_date: string;
+  start_time: string;
+  duration_minutes: number;
+  actual_minutes: number;
 }
-export const useCreateSession = () => useWrite((data: SessionInput) => api.post<StudySession>("/sessions", data));
+/** What can be corrected afterwards. */
+export interface SessionEdit { subject_id?: number | null; objective?: string; actual_minutes?: number }
+export const useCreateSession = () => useWrite((data: SessionCreate) => api.post<StudySession>("/sessions", data));
 export const useUpdateSession = () =>
-  useWrite(({ id, ...data }: { id: number } & SessionInput) => api.patch<StudySession>(`/sessions/${id}`, data));
+  useWrite(({ id, ...data }: { id: number } & SessionEdit) => api.patch<StudySession>(`/sessions/${id}`, data));
 export const useDeleteSession = () => useWrite((id: number) => api.del(`/sessions/${id}`));
 
 /* ---------- account ---------- */

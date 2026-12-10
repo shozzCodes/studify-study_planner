@@ -1,0 +1,2253 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 237309f..9917f98 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -14,7 +14,7 @@ Multi-user study planner: tasks, study sessions, subjects, calendar, analytics,
+ 
+ ## LIVE vs LEGACY code (important)
+ Live backend: `backend/main.py`, `routers/`, `repos/`, `schemas.py`, `security.py`, `deps.py`, `errors.py`, `db.py`, `config.py`, `migrate.py`, `migrations/`.
+-Live frontend: `frontend/src/**`.
++Live frontend: `frontend/src/**` (Focus page: `pages/focus.tsx`, timer: `components/focus.tsx` + `lib/focus.ts`).
+ 
+ Legacy, NOT wired into `main.py`, do not extend: `backend/api/`, `repository/` (SQLite), `services/`, `models/`, `structures/`, `algorithms/`, and `frontend/app.js`, `style.css`, `index.html`-era vanilla UI. Many tests under `backend/tests/` still target this layer and are stale (see CURRENT_STATUS).
+ Stray files: `frontend/0001-*.patch`, `frontend/0002-*.patch` are already applied.
+@@ -50,10 +50,11 @@ Tests ERASE `TEST_DATABASE_URL`. Never point it at dev/prod. Never print or comm
+ - Mutations go through `useWrite` (invalidates all non-`me` queries). A 401 clears `["me"]`.
+ - Keep `lib/types.ts` in sync with API responses by hand.
+ - Task text is never inserted as HTML. CSP is strict (no inline script).
+-- Focus timer state is in `localStorage` (timestamp-based, per user, synced across tabs).
++- Focus timer state is in `localStorage` (timestamp-based, per user, synced across tabs). Do not change `STORAGE_KEY` or the stored shape without a graceful fallback in `parseStored`. Sessions are written once, on finish (`POST /api/sessions` needs `actual_minutes`, 5-480).
+ 
+ ## Active task
+-TASK 01 (Plan Session -> Focus Timer): see `coordination/TASK_01_replace_plan_session_with_focus_timer.md`. Planned, not started. Do not add new "planned session" features in the meantime.
++TASK 01 (Plan Session -> Focus Timer): implemented, awaiting verification and deploy; see `coordination/TASK_01_replace_plan_session_with_focus_timer.md`.
++Model now: a "session" (table `study_sessions`, route `/api/sessions`) is ONE FINISHED timer run, created by the Focus Timer when the user finishes. There is no planned status and no scheduling. While running, the timer lives only in `localStorage`.
+ 
+ ## Rules for agents
+ - Do not touch legacy code without a decision logged in DECISIONS.md.
+diff --git a/README.md b/README.md
+index 43f4436..2d90b34 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+ # Study Planner
+ 
+-A study planner for students: tasks, study sessions, subjects, a calendar and progress analytics, in one web app.
++A study planner for students: tasks, a focus timer, subjects, a calendar and progress analytics, in one web app.
+ 
+ - **Backend:** Python, FastAPI, PostgreSQL (Neon) through psycopg 3, plain SQL (no ORM)
+ - **Frontend:** React, Vite, TypeScript, Tailwind CSS, Radix UI primitives (shadcn/ui style), Lucide icons, Recharts, TanStack Query
+@@ -10,13 +10,13 @@ A study planner for students: tasks, study sessions, subjects, a calendar and pr
+ 
+ | Area | What it does |
+ |---|---|
+-| Dashboard | Greeting, today's tasks and sessions, upcoming and overdue deadlines, weekly study chart, subject progress, day streak, daily goal progress |
++| Dashboard | Greeting, today's tasks and focus sessions, upcoming and overdue deadlines, weekly study chart, subject progress, day streak, daily goal progress |
+ | Tasks | Create, edit, delete (with Undo), complete; description, priority, category, due date, subject; search, filters, sorting, grouping by due date |
+-| Study planner | Plan sessions with subject, objective, date, time and duration; mark complete; day and week views with weekly goal progress |
+-| Calendar | Month and week views showing task deadlines and sessions, a day panel for adding items, upcoming deadlines |
+-| Subjects | Colour-coded subjects with description; per-subject tasks, sessions, study time and progress |
++| Focus timer | Start a timer (optionally for a subject and objective), pause and resume it, finish it to log the time as a focus session. The Focus page shows day and week views of logged sessions with goal progress. The timer survives reloads and syncs between tabs; time under 5 minutes is not logged |
++| Calendar | Month and week views showing task deadlines and logged focus sessions, a day panel for adding tasks, upcoming deadlines |
++| Subjects | Colour-coded subjects with description; per-subject tasks, focus sessions, study time and progress |
+ | Analytics | 7, 30 or 90 day range: tasks completed, study time, completion rate, on-time rate, charts by day and by subject |
+-| Settings | Display name, light/dark/system theme, week start, daily goal, default session length, change password, export all data as JSON |
++| Settings | Display name, light/dark/system theme, week start, daily goal, default focus length, change password, export all data as JSON |
+ | Accounts | Register and log in; every user sees only their own data |
+ 
+ ## Setup
+@@ -170,7 +170,7 @@ Every `/api` response carries `Cache-Control: no-store`.
+ | Account | `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `PATCH /settings`, `POST /auth/change-password` |
+ | Subjects | `GET/POST /subjects`, `GET/PATCH/DELETE /subjects/{id}` |
+ | Tasks | `GET /tasks` (filters: `q`, `status`, `subject_id`, `priority`, `category`, `due_from`, `due_to`, `sort`, `order`), `POST /tasks`, `GET/PATCH/DELETE /tasks/{id}`, `POST /tasks/{id}/restore` |
+-| Sessions | `GET /sessions` (filters: `date_from`, `date_to`, `subject_id`, `status`), `POST /sessions`, `GET/PATCH/DELETE /sessions/{id}` |
++| Focus sessions | `GET /sessions` (filters: `date_from`, `date_to`, `subject_id`), `POST /sessions` (one finished timer run: `session_date`, `start_time`, `duration_minutes`, `actual_minutes`, optional `subject_id` and `objective`), `GET/PATCH/DELETE /sessions/{id}` (PATCH can change `subject_id`, `objective`, `actual_minutes`) |
+ | Insights | `GET /dashboard?today=`, `GET /analytics?days=&today=`, `GET /export` |
+ | System | `GET /health` (process is up), `GET /health/ready` (database answers) |
+ 
+@@ -217,6 +217,7 @@ The browser only ever talks to the Vercel address. Vercel serves the React app a
+ ## Known limitations
+ 
+ - No sharing between users and no password reset by email (there is no email service).
+-- No recurring tasks or sessions.
++- No recurring tasks. Study time can only be logged with the focus timer (no manual entry and no scheduling of future sessions).
+ - The login throttle is per process and resets on restart.
+ - Session times are plain local times and are not converted between time zones.
++- A running timer lives in the browser (local storage), not on the server, so it can't be seen from another device until it is finished and logged.
+diff --git a/backend/migrations/002_focus_sessions.sql b/backend/migrations/002_focus_sessions.sql
+new file mode 100644
+index 0000000..b5d3984
+--- /dev/null
++++ b/backend/migrations/002_focus_sessions.sql
+@@ -0,0 +1,13 @@
++-- The Focus Timer replaces "Plan session". A study session is now a finished timer run:
++-- there is no planned/completed status any more and the logged minutes are always present.
++-- Completed sessions are kept as focus history; sessions that were only planned are removed.
++
++DELETE FROM study_sessions WHERE status = 'planned';
++
++-- Safety net: a completed session always has actual_minutes, so this should match no rows.
++UPDATE study_sessions SET actual_minutes = duration_minutes WHERE actual_minutes IS NULL;
++
++ALTER TABLE study_sessions DROP COLUMN status;      -- also drops the CHECK on the column
++ALTER TABLE study_sessions ALTER COLUMN actual_minutes SET NOT NULL;
++ALTER TABLE study_sessions
++    ADD CONSTRAINT study_sessions_actual_minutes_check CHECK (actual_minutes BETWEEN 5 AND 480);
+diff --git a/backend/repos/insights.py b/backend/repos/insights.py
+index de72bc3..9a11fa0 100644
+--- a/backend/repos/insights.py
++++ b/backend/repos/insights.py
+@@ -8,7 +8,7 @@ from datetime import date, timedelta
+ from backend.repos import sessions, subjects, tasks
+ from backend.repos.common import shift
+ 
+-MINUTES = "COALESCE(actual_minutes, duration_minutes)"
++MINUTES = "actual_minutes"
+ 
+ 
+ def streak(conn, user_id, today):
+@@ -17,7 +17,7 @@ def streak(conn, user_id, today):
+     rows = conn.execute(
+         "SELECT completed_on AS d FROM tasks WHERE user_id = %s AND deleted_at IS NULL "
+         "AND completed_on IS NOT NULL UNION "
+-        "SELECT session_date FROM study_sessions WHERE user_id = %s AND status = 'completed'",
++        "SELECT session_date FROM study_sessions WHERE user_id = %s",
+         (user_id, user_id))
+     active = {r["d"] for r in rows}
+     day = today if today in active else shift(today, -1)
+@@ -32,7 +32,7 @@ def daily_series(conn, user_id, start, end):
+     """One entry per day from start to end: completed study minutes and completed tasks."""
+     minutes = {r["d"]: r["m"] for r in conn.execute(
+         f"SELECT session_date AS d, SUM({MINUTES}) AS m FROM study_sessions "
+-        "WHERE user_id = %s AND status = 'completed' AND session_date BETWEEN %s AND %s "
++        "WHERE user_id = %s AND session_date BETWEEN %s AND %s "
+         "GROUP BY session_date", (user_id, start, end))}
+     done = {r["d"]: r["n"] for r in conn.execute(
+         "SELECT completed_on AS d, COUNT(*) AS n FROM tasks WHERE user_id = %s "
+@@ -94,15 +94,15 @@ def analytics(conn, user, days, today):
+         "COUNT(*) FILTER (WHERE due_date IS NOT NULL) AS with_due FROM tasks "
+         "WHERE user_id = %s AND deleted_at IS NULL AND completed_on BETWEEN %s AND %s",
+         (uid, start, today)).fetchone()
+-    planned = conn.execute(
+-        "SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE status = 'completed') AS done "
+-        "FROM study_sessions WHERE user_id = %s AND session_date BETWEEN %s AND %s",
++    focus = conn.execute(
++        "SELECT COUNT(*) AS n FROM study_sessions "
++        "WHERE user_id = %s AND session_date BETWEEN %s AND %s",
+         (uid, start, today)).fetchone()
+ 
+     # Per-subject figures come from two grouped queries, however many subjects there are.
+     study_by_subject = {r["subject_id"]: r["m"] for r in conn.execute(
+         f"SELECT subject_id, SUM({MINUTES}) AS m FROM study_sessions WHERE user_id = %s "
+-        "AND status = 'completed' AND session_date BETWEEN %s AND %s GROUP BY subject_id",
++        "AND session_date BETWEEN %s AND %s GROUP BY subject_id",
+         (uid, start, today))}
+     done_by_subject = {r["subject_id"]: r["n"] for r in conn.execute(
+         "SELECT subject_id, COUNT(*) AS n FROM tasks WHERE user_id = %s AND deleted_at IS NULL "
+@@ -131,7 +131,7 @@ def analytics(conn, user, days, today):
+             "on_time_rate": (round(finished["on_time"] / finished["with_due"], 4)
+                              if finished["with_due"] else None),
+             "study_minutes": sum(d["study_minutes"] for d in daily),
+-            "sessions_planned": planned["n"], "sessions_completed": planned["done"],
++            "sessions_completed": focus["n"],
+             "streak": streak(conn, uid, today),
+         },
+         "daily": daily,
+diff --git a/backend/repos/sessions.py b/backend/repos/sessions.py
+index 15c9a7c..1a5f6cf 100644
+--- a/backend/repos/sessions.py
++++ b/backend/repos/sessions.py
+@@ -1,4 +1,4 @@
+-"""Study sessions."""
++"""Focus sessions: finished Focus Timer runs (stored in the study_sessions table)."""
+ from psycopg.errors import ForeignKeyViolation
+ 
+ from backend.errors import invalid, not_found
+@@ -17,11 +17,10 @@ def to_dict(row):
+     return {"id": row["id"], "subject_id": row["subject_id"], "subject": subject,
+             "objective": row["objective"], "session_date": row["session_date"],
+             "start_time": row["start_time"], "duration_minutes": row["duration_minutes"],
+-            "status": row["status"], "actual_minutes": row["actual_minutes"],
+-            "created_at": row["created_at"]}
++            "actual_minutes": row["actual_minutes"], "created_at": row["created_at"]}
+ 
+ 
+-def list_sessions(conn, user_id, date_from=None, date_to=None, subject_id=None, status=None):
++def list_sessions(conn, user_id, date_from=None, date_to=None, subject_id=None):
+     where, params = ["ss.user_id = %s"], [user_id]
+     if date_from:
+         where.append("ss.session_date >= %s")
+@@ -34,9 +33,6 @@ def list_sessions(conn, user_id, date_from=None, date_to=None, subject_id=None,
+     elif subject_id is not None:
+         where.append("ss.subject_id = %s")
+         params.append(subject_id)
+-    if status:
+-        where.append("ss.status = %s")
+-        params.append(status)
+     sql = (f"{BASE} WHERE {' AND '.join(where)} "
+            "ORDER BY ss.session_date, ss.start_time, ss.id")
+     return [to_dict(r) for r in conn.execute(sql, params)]
+@@ -55,31 +51,21 @@ def create(conn, user_id, data):
+     try:
+         row = conn.execute(
+             "INSERT INTO study_sessions (user_id, subject_id, objective, session_date, "
+-            "start_time, duration_minutes, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+-            "RETURNING id",
++            "start_time, duration_minutes, actual_minutes, created_at) "
++            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+             (user_id, data["subject_id"], data["objective"], data["session_date"],
+-             data["start_time"], data["duration_minutes"], now_iso())).fetchone()
++             data["start_time"], data["duration_minutes"], data["actual_minutes"],
++             now_iso())).fetchone()
+     except ForeignKeyViolation:
+         raise invalid("subject_id", "Choose one of your subjects.") from None
+     return get(conn, user_id, row["id"])
+ 
+ 
+ def update(conn, user_id, session_id, data):
+-    current = get(conn, user_id, session_id)
++    get(conn, user_id, session_id)                          # 404 if missing or not yours
+     if data.get("subject_id") is not None:
+         subjects.ensure_owned(conn, user_id, data["subject_id"])
+-    pairs = [(k, data[k]) for k in
+-             ("subject_id", "objective", "session_date", "start_time", "duration_minutes")
+-             if k in data]
+-    status = data.get("status", current["status"])
+-    if status == "completed":
+-        duration = data.get("duration_minutes", current["duration_minutes"])
+-        actual = data.get("actual_minutes")
+-        if actual is None:
+-            actual = current["actual_minutes"] if current["status"] == "completed" else duration
+-        pairs += [("status", "completed"), ("actual_minutes", actual)]
+-    elif "status" in data or "actual_minutes" in data:
+-        pairs += [("status", "planned"), ("actual_minutes", None)]
++    pairs = [(k, data[k]) for k in ("subject_id", "objective", "actual_minutes") if k in data]
+     if pairs:
+         sets = ", ".join(f"{k} = %s" for k, _ in pairs)
+         try:
+diff --git a/backend/repos/subjects.py b/backend/repos/subjects.py
+index f8ca1bb..1daf65c 100644
+--- a/backend/repos/subjects.py
++++ b/backend/repos/subjects.py
+@@ -10,13 +10,9 @@ SELECT s.*,
+                                   AND t.completed_on IS NULL)        AS open_tasks,
+   (SELECT COUNT(*) FROM tasks t WHERE t.subject_id = s.id AND t.deleted_at IS NULL
+                                   AND t.completed_on IS NOT NULL)    AS completed_tasks,
+-  (SELECT COALESCE(SUM(COALESCE(ss.actual_minutes, ss.duration_minutes)), 0)
+-     FROM study_sessions ss WHERE ss.subject_id = s.id AND ss.status = 'completed')
+-                                                                     AS study_minutes,
+-  (SELECT COUNT(*) FROM study_sessions ss WHERE ss.subject_id = s.id
+-                                            AND ss.status = 'completed') AS sessions_completed,
+-  (SELECT COUNT(*) FROM study_sessions ss WHERE ss.subject_id = s.id
+-                                            AND ss.status = 'planned')   AS sessions_planned
++  (SELECT COALESCE(SUM(ss.actual_minutes), 0)
++     FROM study_sessions ss WHERE ss.subject_id = s.id)               AS study_minutes,
++  (SELECT COUNT(*) FROM study_sessions ss WHERE ss.subject_id = s.id) AS sessions_completed
+ FROM subjects s
+ """
+ 
+@@ -32,7 +28,6 @@ def to_dict(row):
+             "progress": round(row["completed_tasks"] / total, 4) if total else 0,
+             "study_minutes": row["study_minutes"],
+             "sessions_completed": row["sessions_completed"],
+-            "sessions_planned": row["sessions_planned"],
+         },
+     }
+ 
+diff --git a/backend/routers/sessions.py b/backend/routers/sessions.py
+index 940f359..cd24767 100644
+--- a/backend/routers/sessions.py
++++ b/backend/routers/sessions.py
+@@ -1,5 +1,3 @@
+-from typing import Literal
+-
+ from fastapi import APIRouter, Response
+ 
+ from backend.deps import DB, CurrentUser
+@@ -8,17 +6,15 @@ from backend.repos.common import date_param
+ from backend.routers.tasks import subject_filter
+ from backend.schemas import SessionIn, SessionPatch
+ 
+-router = APIRouter(prefix="/api/sessions", tags=["study sessions"])
++router = APIRouter(prefix="/api/sessions", tags=["focus sessions"])
+ 
+ 
+ @router.get("")
+ def list_sessions(user: CurrentUser, db: DB, date_from: str | None = None,
+-                  date_to: str | None = None, subject_id: str | None = None,
+-                  status: Literal["planned", "completed"] | None = None):
++                  date_to: str | None = None, subject_id: str | None = None):
+     return sessions.list_sessions(
+         db, user["id"], date_from=date_param("date_from", date_from),
+-        date_to=date_param("date_to", date_to), subject_id=subject_filter(subject_id),
+-        status=status)
++        date_to=date_param("date_to", date_to), subject_id=subject_filter(subject_id))
+ 
+ 
+ @router.post("", status_code=201)
+diff --git a/backend/schemas.py b/backend/schemas.py
+index 632af61..3d9c651 100644
+--- a/backend/schemas.py
++++ b/backend/schemas.py
+@@ -148,22 +148,22 @@ class TaskPatch(Patch):
+     completed_on: IsoDate | None = None     # the user's local date; used with completed=true
+ 
+ 
+-# ----- study sessions -------------------------------------------------------
++# ----- focus sessions -------------------------------------------------------
++# A session is one finished Focus Timer run: when it started, the length the timer was set to,
++# and the minutes actually logged.
+ 
+ class SessionIn(Body):
+     subject_id: int | None = None
+     objective: text(0, 300) = ""
+-    session_date: IsoDate
+-    start_time: Clock
+-    duration_minutes: SessionMinutes
++    session_date: IsoDate               # the user's local day the timer was started
++    start_time: Clock                   # the user's local time the timer was started
++    duration_minutes: SessionMinutes    # the length the timer was set to
++    actual_minutes: SessionMinutes      # the time actually logged
+ 
+ 
+ class SessionPatch(Patch):
+-    NULLABLE = frozenset({"subject_id", "actual_minutes"})
++    """A finished session can be relabelled or have its logged time corrected."""
++    NULLABLE = frozenset({"subject_id"})
+     subject_id: int | None = None
+     objective: text(0, 300) | None = None
+-    session_date: IsoDate | None = None
+-    start_time: Clock | None = None
+-    duration_minutes: SessionMinutes | None = None
+-    status: Literal["planned", "completed"] | None = None
+     actual_minutes: SessionMinutes | None = None
+diff --git a/backend/tests/base.py b/backend/tests/base.py
+index 339dca2..b7df0cd 100644
+--- a/backend/tests/base.py
++++ b/backend/tests/base.py
+@@ -66,8 +66,11 @@ class ApiTestCase(unittest.TestCase):
+         return self.make(client or self.alice, "/api/subjects", name=name, **overrides)
+ 
+     def session(self, client=None, **overrides):
++        """A finished focus session. By default the whole timer length was logged."""
+         data = {"session_date": day(), "start_time": "09:00", "duration_minutes": 45}
+-        return self.make(client or self.alice, "/api/sessions", **{**data, **overrides})
++        data.update(overrides)
++        data.setdefault("actual_minutes", data["duration_minutes"])
++        return self.make(client or self.alice, "/api/sessions", **data)
+ 
+     def titles(self, response):
+         self.assertEqual(response.status_code, 200, response.text)
+diff --git a/backend/tests/test_check_db.py b/backend/tests/test_check_db.py
+index 71de09b..d2896f8 100644
+--- a/backend/tests/test_check_db.py
++++ b/backend/tests/test_check_db.py
+@@ -22,7 +22,7 @@ class TestCheckDb(unittest.TestCase):
+         code, text = self.run_main({"DATABASE_URL": url})
+         self.assertEqual(code, 0, text)
+         self.assertIn("round trip", text)
+-        self.assertIn("Migrations: applied 001", text)
++        self.assertIn("Migrations: applied 001, 002", text)
+         self.assertNotIn(url, text)
+ 
+     def test_reports_failure_cleanly(self):
+diff --git a/backend/tests/test_input_hardening.py b/backend/tests/test_input_hardening.py
+index 4a28b1e..56e4dd1 100644
+--- a/backend/tests/test_input_hardening.py
++++ b/backend/tests/test_input_hardening.py
+@@ -25,7 +25,8 @@ class TestForbiddenCharacters(ApiTestCase):
+             ("POST", "/api/subjects", {"name": "Fine", "description": NUL}, "description"),
+             ("PATCH", f"/api/subjects/{subject['id']}", {"name": NUL}, "name"),
+             ("POST", "/api/sessions", {"session_date": day(), "start_time": "09:00",
+-                                       "duration_minutes": 30, "objective": NUL}, "objective"),
++                                       "duration_minutes": 30, "actual_minutes": 30,
++                                       "objective": NUL}, "objective"),
+             ("PATCH", f"/api/sessions/{session['id']}", {"objective": NUL}, "objective"),
+             ("PATCH", "/api/settings", {"display_name": NUL}, "display_name"),
+         ]
+@@ -88,7 +89,7 @@ class TestHugeNumbers(ApiTestCase):
+         self.assertIn("subject_id", self.fields(raw(
+             self.alice, "POST", "/api/sessions", json.dumps({
+                 "session_date": day(), "start_time": "09:00", "duration_minutes": 30,
+-                "subject_id": self.HUGE}))))
++                "actual_minutes": 30, "subject_id": self.HUGE}))))
+ 
+     def test_huge_filter_values_return_empty_lists(self):
+         self.assertEqual(self.alice.get("/api/tasks", params={"subject_id": str(self.HUGE)}).json(), [])
+diff --git a/backend/tests/test_migrate.py b/backend/tests/test_migrate.py
+index 17a27d4..0c5d249 100644
+--- a/backend/tests/test_migrate.py
++++ b/backend/tests/test_migrate.py
+@@ -4,6 +4,7 @@ import unittest
+ from pathlib import Path
+ 
+ import psycopg
++from psycopg.rows import dict_row
+ 
+ from backend import migrate as m
+ from backend.tests import dbtest
+@@ -35,7 +36,7 @@ class MigrationTestCase(unittest.TestCase):
+ class TestRealMigrations(MigrationTestCase):
+     def test_initial_migration_builds_every_table(self):
+         applied = m.migrate(self.url, **self.kw)
+-        self.assertEqual(applied, ["001"])
++        self.assertEqual(applied, ["001", "002"])
+         self.assertEqual(self.tables(), {"users", "auth_sessions", "subjects", "tasks",
+                                          "study_sessions", "schema_migrations"})
+ 
+@@ -44,9 +45,32 @@ class TestRealMigrations(MigrationTestCase):
+         self.assertEqual(m.migrate(self.url, **self.kw), [])
+ 
+     def test_status(self):
+-        self.assertEqual(m.status(self.url, **self.kw), ([], ["001"]))
++        self.assertEqual(m.status(self.url, **self.kw), ([], ["001", "002"]))
+         m.migrate(self.url, **self.kw)
+-        self.assertEqual(m.status(self.url, **self.kw), (["001"], []))
++        self.assertEqual(m.status(self.url, **self.kw), (["001", "002"], []))
++
++    def test_focus_migration_keeps_completed_sessions_and_drops_planned_ones(self):
++        write(self.folder.name, {"001_initial.sql": (m.MIGRATIONS_DIR / "001_initial.sql").read_text()})
++        self.assertEqual(self.run_migrations(), ["001"])
++        with psycopg.connect(self.url, autocommit=True, row_factory=dict_row, **self.kw) as conn:
++            conn.execute("INSERT INTO users (username, password_hash, salt, created_at) "
++                         "VALUES ('u', 'h', 's', 'n')")
++            for when, status, actual in (("2026-12-01", "completed", 50), ("2026-12-02", "planned", None),
++                                         ("2026-12-03", "completed", None)):    # old data, no minutes
++                conn.execute(
++                    "INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, "
++                    "status, actual_minutes, created_at) VALUES (1, %s, '09:00', 40, %s, %s, 'n')",
++                    (when, status, actual))
++        self.assertEqual(m.migrate(self.url, **self.kw), ["002"])
++        with psycopg.connect(self.url, autocommit=True, row_factory=dict_row, **self.kw) as conn:
++            rows = conn.execute("SELECT session_date, actual_minutes FROM study_sessions "
++                                "ORDER BY session_date").fetchall()
++            self.assertEqual([(r["session_date"], r["actual_minutes"]) for r in rows],
++                             [("2026-12-01", 50), ("2026-12-03", 40)])
++            columns = {r["column_name"] for r in conn.execute(
++                "SELECT column_name FROM information_schema.columns "
++                "WHERE table_name = 'study_sessions' AND table_schema = %s", (self.schema,))}
++            self.assertNotIn("status", columns)
+ 
+ 
+ class TestRunnerBehaviour(MigrationTestCase):
+diff --git a/backend/tests/test_query_counts.py b/backend/tests/test_query_counts.py
+index 672288e..92d884a 100644
+--- a/backend/tests/test_query_counts.py
++++ b/backend/tests/test_query_counts.py
+@@ -37,9 +37,7 @@ class TestQueryCounts(ApiTestCase):
+             task = self.task(subject_id=ids[i % subjects], due_date=day(i % 5))
+             if i % 3 == 0:
+                 self.alice.patch(f"/api/tasks/{task['id']}", json={"completed": True})
+-            session = self.session(subject_id=ids[i % subjects])
+-            if i % 2 == 0:
+-                self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"})
++            self.session(subject_id=ids[i % subjects])
+ 
+     def count(self, path, **params):
+         with CountStatements() as counter:
+diff --git a/backend/tests/test_schema.py b/backend/tests/test_schema.py
+index fe46e38..11432c4 100644
+--- a/backend/tests/test_schema.py
++++ b/backend/tests/test_schema.py
+@@ -29,8 +29,8 @@ class SchemaTestCase(unittest.TestCase):
+ 
+     def session(self, user_id, subject_id=None):
+         return self.conn.execute(
+-            "INSERT INTO study_sessions (user_id, subject_id, session_date, start_time, duration_minutes, created_at) "
+-            "VALUES (%s, %s, '2026-12-01', '09:00', 30, 'now') RETURNING id", (user_id, subject_id)).fetchone()["id"]
++            "INSERT INTO study_sessions (user_id, subject_id, session_date, start_time, duration_minutes, "
++            "actual_minutes, created_at) VALUES (%s, %s, '2026-12-01', '09:00', 30, 30, 'now') RETURNING id", (user_id, subject_id)).fetchone()["id"]
+ 
+     def count(self, table):
+         return self.conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"]
+@@ -44,9 +44,10 @@ class TestConstraints(SchemaTestCase):
+             "INSERT INTO users (username, password_hash, salt, created_at, week_starts_on) VALUES ('y','h','s','n','friday')",
+             "INSERT INTO users (username, password_hash, salt, created_at, daily_goal_minutes) VALUES ('z','h','s','n',5)",
+             f"INSERT INTO tasks (user_id, title, priority, created_at) VALUES ({uid}, 'T', 'urgent', 'n')",
+-            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, created_at) VALUES ({uid}, 'd', 't', 4, 'n')",
+-            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, created_at) VALUES ({uid}, 'd', 't', 481, 'n')",
+-            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, status, created_at) VALUES ({uid}, 'd', 't', 30, 'done', 'n')",
++            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, actual_minutes, created_at) VALUES ({uid}, 'd', 't', 4, 30, 'n')",
++            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, actual_minutes, created_at) VALUES ({uid}, 'd', 't', 481, 30, 'n')",
++            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, actual_minutes, created_at) VALUES ({uid}, 'd', 't', 30, 4, 'n')",
++            f"INSERT INTO study_sessions (user_id, session_date, start_time, duration_minutes, actual_minutes, created_at) VALUES ({uid}, 'd', 't', 30, 481, 'n')",
+         ]
+         for sql in bad:
+             with self.subTest(sql=sql[:60]):
+diff --git a/backend/tests/test_sessions_insights.py b/backend/tests/test_sessions_insights.py
+index ca7faac..f74ca56 100644
+--- a/backend/tests/test_sessions_insights.py
++++ b/backend/tests/test_sessions_insights.py
+@@ -11,20 +11,24 @@ from backend.tests.base import PASSWORD, ApiTestCase, day
+ 
+ 
+ class TestSessions(ApiTestCase):
+-    def test_create_and_defaults(self):
++    def test_create_records_a_finished_focus_run(self):
+         subject = self.subject()
+-        session = self.session(subject_id=subject["id"], objective="Chapter 4",
+-                               start_time="14:30", duration_minutes=90)
+-        self.assertEqual((session["status"], session["actual_minutes"]), ("planned", None))
++        session = self.session(subject_id=subject["id"], objective="Chapter 4", start_time="14:30",
++                               duration_minutes=90, actual_minutes=75)
+         self.assertEqual((session["subject"]["name"], session["start_time"],
+-                          session["duration_minutes"]), ("Math", "14:30", 90))
++                          session["duration_minutes"], session["actual_minutes"]),
++                         ("Math", "14:30", 90, 75))
++        self.assertNotIn("status", session)
+ 
+     def test_validation(self):
+-        base = {"session_date": day(), "start_time": "09:00", "duration_minutes": 45}
++        base = {"session_date": day(), "start_time": "09:00", "duration_minutes": 45,
++                "actual_minutes": 40}
+         cases = [({"start_time": "25:00"}, "start_time"), ({"start_time": "9:00"}, "start_time"),
+                  ({"session_date": "soon"}, "session_date"), ({"duration_minutes": 4}, "duration_minutes"),
+                  ({"duration_minutes": 481}, "duration_minutes"),
+                  ({"duration_minutes": "45"}, "duration_minutes"),
++                 ({"actual_minutes": 4}, "actual_minutes"), ({"actual_minutes": 481}, "actual_minutes"),
++                 ({"actual_minutes": None}, "actual_minutes"),
+                  ({"objective": "x" * 301}, "objective"), ({"subject_id": 999}, "subject_id"),
+                  ({"status": "completed"}, "status")]
+         for override, field in cases:
+@@ -36,41 +40,47 @@ class TestSessions(ApiTestCase):
+             self.assertIn(missing, self.fields(self.alice.post("/api/sessions", json=body)))
+ 
+     def test_list_filters_and_order(self):
+-        a = self.session(session_date=day(1), start_time="15:00")
+-        b = self.session(session_date=day(1), start_time="08:00")
+-        c = self.session(session_date=day(3))
++        a = self.session(session_date=day(-1), start_time="15:00")
++        b = self.session(session_date=day(-1), start_time="08:00")
++        c = self.session(session_date=day(-3))
+         listing = self.alice.get("/api/sessions").json()
+-        self.assertEqual([s["id"] for s in listing], [b["id"], a["id"], c["id"]])
+-        window = self.alice.get("/api/sessions", params={"date_from": day(2), "date_to": day(4)})
+-        self.assertEqual([s["id"] for s in window.json()], [c["id"]])
+-        self.alice.patch(f"/api/sessions/{a['id']}", json={"status": "completed"})
+-        done = self.alice.get("/api/sessions", params={"status": "completed"}).json()
+-        self.assertEqual([s["id"] for s in done], [a["id"]])
+-        self.assertEqual(self.alice.get("/api/sessions", params={"status": "x"}).status_code, 422)
++        self.assertEqual([s["id"] for s in listing], [c["id"], b["id"], a["id"]])
++        window = self.alice.get("/api/sessions", params={"date_from": day(-2), "date_to": day(0)})
++        self.assertEqual([s["id"] for s in window.json()], [b["id"], a["id"]])
++        math = self.subject()
++        d = self.session(subject_id=math["id"])
++        self.assertEqual([s["id"] for s in self.alice.get(
++            "/api/sessions", params={"subject_id": str(math["id"])}).json()], [d["id"]])
++        self.assertEqual(len(self.alice.get("/api/sessions", params={"subject_id": "none"}).json()), 3)
+         self.assertEqual(self.alice.get("/api/sessions", params={"date_from": "x"}).status_code, 422)
+ 
+-    def test_complete_records_actual_minutes(self):
+-        session = self.session(duration_minutes=60)
+-        done = self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"}).json()
+-        self.assertEqual((done["status"], done["actual_minutes"]), ("completed", 60))
+-        edited = self.alice.patch(f"/api/sessions/{session['id']}", json={"actual_minutes": 50}).json()
+-        self.assertEqual((edited["status"], edited["actual_minutes"]), ("completed", 50))
+-        reopened = self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "planned"}).json()
+-        self.assertEqual((reopened["status"], reopened["actual_minutes"]), ("planned", None))
+-
+-    def test_complete_with_a_custom_duration(self):
+-        session = self.session(duration_minutes=60)
+-        done = self.alice.patch(f"/api/sessions/{session['id']}",
+-                                json={"status": "completed", "actual_minutes": 35}).json()
+-        self.assertEqual(done["actual_minutes"], 35)
++    def test_status_filter_no_longer_exists(self):
++        # Unknown query parameters are ignored by FastAPI, so this must still list everything.
++        self.session()
++        response = self.alice.get("/api/sessions", params={"status": "planned"})
++        self.assertEqual((response.status_code, len(response.json())), (200, 1))
+ 
+-    def test_reschedule(self):
++    def test_correct_the_logged_time_and_label(self):
++        session = self.session(duration_minutes=60)
++        math = self.subject()
++        edited = self.alice.patch(f"/api/sessions/{session['id']}",
++                                  json={"actual_minutes": 50, "objective": "Revise",
++                                        "subject_id": math["id"]}).json()
++        self.assertEqual((edited["actual_minutes"], edited["objective"], edited["subject_id"]),
++                         (50, "Revise", math["id"]))
++        cleared = self.alice.patch(f"/api/sessions/{session['id']}", json={"subject_id": None}).json()
++        self.assertIsNone(cleared["subject_id"])
++
++    def test_a_finished_session_cannot_be_rescheduled_or_reopened(self):
+         session = self.session()
+-        moved = self.alice.patch(f"/api/sessions/{session['id']}",
+-                                 json={"session_date": day(2), "start_time": "18:15",
+-                                       "duration_minutes": 30, "objective": "Revise"}).json()
+-        self.assertEqual((moved["session_date"], moved["start_time"], moved["duration_minutes"],
+-                          moved["objective"]), (day(2), "18:15", 30, "Revise"))
++        url = f"/api/sessions/{session['id']}"
++        for body, field in (({"status": "planned"}, "status"), ({"session_date": day(2)}, "session_date"),
++                            ({"start_time": "10:00"}, "start_time"),
++                            ({"duration_minutes": 30}, "duration_minutes")):
++            with self.subTest(body=body):
++                self.assertIn(field, self.fields(self.alice.patch(url, json=body)))
++        # A logged time cannot be removed (the error is reported for the request as a whole).
++        self.assertEqual(self.alice.patch(url, json={"actual_minutes": None}).status_code, 422)
+ 
+     def test_delete(self):
+         session = self.session()
+@@ -117,7 +127,7 @@ class TestDashboard(ApiTestCase):
+         self.task(title="Far", due_date=day(8))
+         self.task(title="No date")
+         self.session(session_date=day(), duration_minutes=30)
+-        self.session(session_date=day(1))
++        self.session(session_date=day(-1))
+         data = self.get()
+         self.assertEqual([t["title"] for t in data["today_tasks"]], ["Today open", "Today done"])
+         self.assertEqual([t["title"] for t in data["overdue_tasks"]], ["Late"])
+@@ -130,13 +140,10 @@ class TestDashboard(ApiTestCase):
+             task = self.task()
+             self.alice.patch(f"/api/tasks/{task['id']}",
+                              json={"completed": True, "completed_on": day(offset)})
+-        session = self.session(session_date=day(), duration_minutes=40)
+-        self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"})
+-        planned = self.session(session_date=day(-1), duration_minutes=90)     # not completed
+-        self.assertTrue(planned)
++        self.session(session_date=day(), duration_minutes=40, actual_minutes=35)
+         data = self.get()
+         self.assertEqual(data["completed_this_week"], 3)
+-        self.assertEqual((data["study_minutes_today"], data["study_minutes_this_week"]), (40, 40))
++        self.assertEqual((data["study_minutes_today"], data["study_minutes_this_week"]), (35, 35))
+         self.assertEqual(data["streak"], 3)
+         self.assertEqual([d["tasks_completed"] for d in data["week"]][-3:], [1, 1, 1])
+ 
+@@ -148,8 +155,7 @@ class TestDashboard(ApiTestCase):
+ 
+     def test_streak_counts_sessions_and_stops_at_a_gap(self):
+         for offset in (-5, -4, -2):
+-            session = self.session(session_date=day(offset))
+-            self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"})
++            self.session(session_date=day(offset))
+         self.assertEqual(self.get(today=day(-4))["streak"], 2)
+         self.assertEqual(self.get(today=day(-2))["streak"], 1)
+ 
+@@ -184,8 +190,7 @@ class TestAnalytics(ApiTestCase):
+                                                            "completed_on": day(offset)})
+ 
+     def finish_session(self, offset, minutes, **fields):
+-        session = self.session(session_date=day(offset), duration_minutes=minutes, **fields)
+-        self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"})
++        self.session(session_date=day(offset), duration_minutes=minutes, **fields)
+ 
+     def test_empty_account(self):
+         data = self.get(7)
+@@ -194,7 +199,7 @@ class TestAnalytics(ApiTestCase):
+         self.assertEqual(data["summary"], {
+             "tasks_completed": 0, "tasks_due": 0, "tasks_due_completed": 0,
+             "completion_rate": None, "on_time_rate": None, "study_minutes": 0,
+-            "sessions_planned": 0, "sessions_completed": 0, "streak": 0})
++            "sessions_completed": 0, "streak": 0})
+         self.assertEqual(data["by_subject"], [])
+ 
+     def test_summary_numbers(self):
+@@ -205,14 +210,13 @@ class TestAnalytics(ApiTestCase):
+         self.finish_task(-40, due_date=day(-40))        # outside a 30 day range
+         self.finish_session(-1, 60)
+         self.finish_session(0, 30)
+-        self.session(session_date=day(-2))              # planned only
+         data = self.get(30)["summary"]
+         self.assertEqual((data["tasks_completed"], data["tasks_due"], data["tasks_due_completed"]),
+                          (3, 3, 2))
+         self.assertEqual(data["completion_rate"], round(2 / 3, 4))
+         self.assertEqual(data["on_time_rate"], 0.5)
+-        self.assertEqual((data["study_minutes"], data["sessions_planned"],
+-                          data["sessions_completed"]), (90, 3, 2))
++        self.assertEqual((data["study_minutes"], data["sessions_completed"]), (90, 2))
++        self.assertNotIn("sessions_planned", data)
+ 
+     def test_range_changes_the_window(self):
+         self.finish_session(-10, 60)
+diff --git a/backend/tests/test_subjects_tasks.py b/backend/tests/test_subjects_tasks.py
+index a0a0ed3..f5572be 100644
+--- a/backend/tests/test_subjects_tasks.py
++++ b/backend/tests/test_subjects_tasks.py
+@@ -44,13 +44,12 @@ class TestSubjects(ApiTestCase):
+         done = self.task(subject_id=subject["id"])
+         self.task(subject_id=subject["id"])
+         self.alice.patch(f"/api/tasks/{done['id']}", json={"completed": True})
+-        session = self.session(subject_id=subject["id"], duration_minutes=60)
+-        self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"})
+-        self.session(subject_id=subject["id"])
++        self.session(subject_id=subject["id"], duration_minutes=60, actual_minutes=50)
++        self.session(subject_id=subject["id"], duration_minutes=30)
+         stats = self.alice.get(f"/api/subjects/{subject['id']}").json()["stats"]
+         self.assertEqual(stats, {"open_tasks": 1, "completed_tasks": 1, "total_tasks": 2,
+-                                 "progress": 0.5, "study_minutes": 60,
+-                                 "sessions_completed": 1, "sessions_planned": 1})
++                                 "progress": 0.5, "study_minutes": 80,
++                                 "sessions_completed": 2})
+ 
+     def test_deleted_tasks_do_not_count(self):
+         subject = self.subject()
+diff --git a/coordination/CURRENT_STATUS.md b/coordination/CURRENT_STATUS.md
+index 05afa82..c18edea 100644
+--- a/coordination/CURRENT_STATUS.md
++++ b/coordination/CURRENT_STATUS.md
+@@ -8,7 +8,7 @@ Last updated: 2026-12-09 by Agent-01
+ - No code has been changed by Agent-01. Only these coordination files were added.
+ 
+ ## In progress
+-- TASK 01: Replace "Plan Session" with "Focus Timer". State: PLANNED, awaiting owner's go. Scoping, impact map, decisions (D-009), assumptions (D-010, D-011), migration 002 design, phased plan, acceptance criteria and risks are all in `coordination/TASK_01_replace_plan_session_with_focus_timer.md`. No code written.
++- TASK 01: Replace "Plan Session" with "Focus Timer". State: IMPLEMENTED in local commits, NOT YET TESTED against the real suites and NOT DEPLOYED. What was built, what was verified in the sandbox, and exactly what still must be run are in `coordination/TASK_01_replace_plan_session_with_focus_timer.md` (sections WHAT WAS BUILT, VERIFICATION, DEPLOY / SAFETY).
+ 
+ ## Open issues (found in review, unverified by running anything)
+ 1. Stale tests: `test_api.py` (SQLite-era `Settings(database_path=...)`), `test_frontend.py` (imports missing `FRONTEND_DIR`), `test_inspector.py`, and about 15 modules importing legacy layers (SQLite `test_db.py`, `test_task_repository.py`, etc.). `unittest discover` will likely fail or error. Confirm by running.
+@@ -24,4 +24,4 @@ Last updated: 2026-12-09 by Agent-01
+ No password reset, no sharing, no recurring items, per-process login throttle, no time-zone conversion for session times.
+ 
+ ## Next suggested
+-Owner to say "go" for TASK 01, then start at phase P0 (baseline test run). D-008 (legacy cleanup) is still undecided and is NOT part of TASK 01.
++Run the checks listed under VERIFICATION in TASK_01, fix any failures, then deploy in the documented order (Neon backup branch, migrate, backend, frontend). D-008 (legacy cleanup) is still undecided and is NOT part of TASK 01.
+diff --git a/coordination/DECISIONS.md b/coordination/DECISIONS.md
+index eef333c..46a28b1 100644
+--- a/coordination/DECISIONS.md
++++ b/coordination/DECISIONS.md
+@@ -11,6 +11,9 @@ D-001 to D-007 were inferred by Agent-01 from README and code comments, not from
+ - D-006 [in force] No keep-alive pings; pool min=0 so Neon can sleep (free plan compute hours).
+ - D-007 [in force] Frontend served via Vercel rewrite of `/api/*` to the backend, so cookies stay first-party and CORS stays off. Cross-origin is optional via `VITE_API_BASE_URL` + `CORS_ALLOWED_ORIGINS`.
+ - D-009 [DECIDED by owner 2026-12-09] "Plan Session" scheduling is removed entirely; the Focus Timer is the only way to log study time. Planner page becomes a Focus page. Existing completed sessions are kept as history; planned ones are deleted by migration 002. Scope is full (UI + API + schema). Details: `TASK_01_replace_plan_session_with_focus_timer.md`.
+-- D-010 [PROPOSED by Agent-01, owner may override] The timer writes one DB row when finished, not when started (state stays in localStorage while running). Removes the need to delete a half-created session on discard.
+-- D-011 [PROPOSED by Agent-01, owner may override] Keep table `study_sessions` and route `/api/sessions` names; only the UI says "focus". Avoids a rename migration and wide churn.
++- D-010 [APPLIED; owner said go without objecting] The timer writes one DB row when finished, not when started (state stays in localStorage while running). Removes the need to delete a half-created session on discard.
++- D-011 [APPLIED; owner said go without objecting] Keep table `study_sessions` and route `/api/sessions` names; only the UI says "focus". Avoids a rename migration and wide churn.
++- D-012 [APPLIED, assumption A3] The calendar keeps showing finished focus sessions (read-only history, click to edit). All "Plan session" entry points were removed.
++- D-013 [APPLIED] A finished session can only be corrected in `subject_id`, `objective`, `actual_minutes` (dates, start time and timer length are fixed). Reason: it records something that happened.
++- D-014 [APPLIED] Timers saved in the old format (before this change) are discarded on load, because their server-side session no longer exists after migration 002. Users with a timer running during deploy lose it.
+ - D-008 [PENDING, owner decision] Legacy layer (`backend/api|repository|services|models|structures|algorithms`, `frontend/app.js` and `style.css`) and the stale tests: delete, or keep as coursework? Agent recommendation: remove from the live repo (or move to an `archive/` folder) and fix or delete the tests that depend on it, after running the suite to confirm what fails.
+diff --git a/coordination/HANDOVER.md b/coordination/HANDOVER.md
+index a52689a..5b3f9d0 100644
+--- a/coordination/HANDOVER.md
++++ b/coordination/HANDOVER.md
+@@ -7,8 +7,11 @@ Last updated: 2026-12-09 by Agent-01
+ - Created `CLAUDE.md` and `coordination/*` (this folder).
+ - No application code was modified. Nothing was run (no repo checkout, no database access).
+ 
+-## Update: TASK 01 scoped (2026-12-09)
+-Owner assigned: replace "Plan Session" with "Focus Timer", and said NOT to implement until told. Agent-01 mapped the impact, asked four questions, and recorded the answers and a full plan in `TASK_01_replace_plan_session_with_focus_timer.md`. Read that file before touching sessions, the planner page, the focus timer, or insights. Wait for the owner's go, then begin at P0. Confirm the three assumptions A1/A2/A3 with the owner early (A2 changes how the timer persists).
++## Update: TASK 01 implemented (2026-12-10), needs verification
++The code is written and committed locally (baseline commit rebuilt from the ingest + 4 phase commits). It was only partly verifiable in the sandbox. FIRST: apply it to the real repo, then run the checklist in `TASK_01_...md` under VERIFICATION. Do not deploy before backing up the database (migration 002 deletes planned sessions and drops a column).
++
++## Earlier update: TASK 01 scoped (2026-12-09)
++Owner assigned: replace "Plan Session" with "Focus Timer", and said NOT to implement until told. Agent-01 mapped the impact, asked four questions, and recorded the answers and a full plan in `TASK_01_replace_plan_session_with_focus_timer.md`. Read that file before touching sessions, the planner page, the focus timer, or insights. (Superseded by the update above.)
+ 
+ ## What the next agent must know
+ - Live vs legacy code split: see `CLAUDE.md`. Easy to get wrong, since both stacks sit under `backend/`.
+diff --git a/coordination/TASK_01_replace_plan_session_with_focus_timer.md b/coordination/TASK_01_replace_plan_session_with_focus_timer.md
+index 0ffe52c..2534172 100644
+--- a/coordination/TASK_01_replace_plan_session_with_focus_timer.md
++++ b/coordination/TASK_01_replace_plan_session_with_focus_timer.md
+@@ -1,6 +1,6 @@
+ # TASK 01: Replace "Plan Session" with "Focus Timer"
+ 
+-Status: PLANNED, AWAITING GO. Scoping complete and owner decisions recorded below. No implementation started; owner said not to implement yet.
++Status: IMPLEMENTED (phases P0-P4 committed locally), NOT YET FULLY VERIFIED, NOT DEPLOYED. Owner said "go" on 2026-12-09; assumptions A1-A6 were not overridden. See STATUS LOG and VERIFICATION below.
+ Owner: Agent-01 (scoping). Opened 2026-12-09.
+ 
+ ## Goal (owner's words)
+@@ -98,4 +98,32 @@ P4 Docs and e2e. Update `e2e/run_e2e.py` and `frontend/e2e/run_e2e.py`, README (
+ - R4. Hand-synced `types.ts` can drift from the API; update both in the same commit.
+ 
+ ## STATUS LOG
+-- 2026-12-09: scoping done, decisions recorded, plan written. Implementation NOT started. Next agent: start at P0 after owner says go.
++- 2026-12-09: scoping done, decisions recorded, plan written.
++- 2026-12-09/10: owner said go. Implemented P1-P4 as planned, in 4 commits on top of a baseline commit rebuilt from the GitIngest snapshot (the real repo was not available, only the ingest). No plan deviations except those under "WHAT WAS BUILT" below.
++- Remaining: run the real test suites (see VERIFICATION), review, then deploy in the order given under DEPLOY / SAFETY.
++
++## WHAT WAS BUILT
++Backend: `migrations/002_focus_sessions.sql`; `schemas.py` (`SessionIn` requires `actual_minutes`; `SessionPatch` only allows `subject_id`, `objective`, `actual_minutes`); `repos/sessions.py`, `repos/subjects.py`, `repos/insights.py` (no `status`, no `sessions_planned`; minutes = `actual_minutes`); `routers/sessions.py` (no `status` filter; unknown query params are ignored by FastAPI, so an old client sending `status` still gets a list).
++Frontend: `lib/focus.ts` (new state: `runId`, `objective`, `subjectId`, `startedTime`; old-format stored timers are dropped); `components/focus.tsx` (timer saves ONE row on finish; discard saves nothing; `StartFocusButton` replaces `FocusStartButton`; `openQuickStart(preset?)` can preselect a subject); `pages/focus.tsx` replaces `pages/planner.tsx` (route `/focus`; `/planner` redirects); `components/session-card.tsx` is now a read-only row (click to edit); `components/forms.tsx` session dialog is now "Edit focus session" (what you worked on, subject, time studied, delete); `lib/session-actions.ts` deleted; calendar, dashboard, subject detail, analytics, settings, landing copy updated; nav item "Planner" -> "Focus".
++Tests: backend tests for sessions/insights/subjects/query counts/hardening/schema/migrate/check_db updated, plus a migration data test; `focus.test.ts` updated. e2e scripts (both copies) updated.
++Docs: README features table, API summary, limitations.
++
++## VERIFICATION (be honest about gaps)
++Done in the build sandbox (no network, no `fastapi`/`psycopg`/`node_modules`):
++- Migration 002 applied on a real PostgreSQL 16 with 001 schema + data (completed kept, planned deleted, NULL-actual row backfilled, new CHECK/NOT NULL reject bad inserts, `status` column gone).
++- The rewritten SQL (subject stats, streak, daily series, analytics counts) executed against that database.
++- New `SessionIn`/`SessionPatch` validated with pydantic (stubbed imports).
++- `lib/focus.test.ts`: all 22 tests pass, run with Node type-stripping and a small vitest shim.
++- Type check: ran `tsc` 7.0.2 with shims for the uninstalled packages and diffed against the baseline; the error set was identical apart from shim artifacts, and no new unused-import/undefined-name/missing-property errors remain.
++NOT run (MUST be run before merge):
++1. `python -m unittest discover -s backend/tests -t .` with a prepared `TEST_DATABASE_URL` (API tests, `test_query_counts`, `test_migrate`, `test_check_db`). Expect the known stale legacy tests (D-008) to fail; compare with a baseline run.
++2. `cd frontend && npm install && npm run typecheck && npm test && npm run build`.
++3. `python e2e/run_e2e.py` (Playwright). The new focus steps are UNTESTED: they fast-forward the timer by editing `localStorage` and dispatching a `storage` event, and assume the confirm dialogs/roles used elsewhere. Fix selectors if they fail.
++4. Manual check in a browser: start timer from nav/dashboard/New menu/subject page, pause/resume, reload mid-timer, two tabs, finish (logs 1 row), finish under 5 minutes (offers discard), discard, edit/delete a logged session, calendar pills, `/planner` redirect, dark mode.
++
++## FOLLOW-UPS (not done, out of scope or needs owner)
++- Landing page screenshots (`frontend/src/assets/shot-*.webp`) are binary and may still show the old Planner/"Plan session" UI. Recapture.
++- `frontend/0001-*.patch` and `0002-*.patch` are stray and already applied; delete when convenient.
++- Settings section title "Profile and planning" and the word "planner" in marketing copy were left on purpose (the product is still a study planner).
++- Legacy layer and stale tests (D-008) untouched.
++- Optional: rename table/route to `focus_sessions` later (D-011), manual time entry (A5).
+diff --git a/e2e/run_e2e.py b/e2e/run_e2e.py
+index 76091d9..33c8af6 100644
+--- a/e2e/run_e2e.py
++++ b/e2e/run_e2e.py
+@@ -45,8 +45,9 @@ def seed(api):
+              ("Email professor", "other", "low", None, None)]
+     for t, c, p, due, s in tasks:
+         api.post(BASE + "/api/tasks", data={"title": t, "category": c, "priority": p, "due_date": due, "subject_id": subs.get(s) if s else None})
+-    for off, st, dur, s, o in [(0, "09:00", 45, "Data Structures", "Graph traversal notes"), (0, "14:30", 60, "Mathematics", "Practice integration"), (1, "10:00", 90, "Physics", "Lab prep")]:
+-        api.post(BASE + "/api/sessions", data={"session_date": d(off), "start_time": st, "duration_minutes": dur, "subject_id": subs[s], "objective": o})
++    for off, st, dur, s, o in [(0, "09:00", 45, "Data Structures", "Graph traversal notes"), (0, "14:30", 60, "Mathematics", "Practice integration"), (-1, "10:00", 90, "Physics", "Lab prep")]:
++        # finished focus sessions: the timer logs one row when it is finished
++        api.post(BASE + "/api/sessions", data={"session_date": d(off), "start_time": st, "duration_minutes": dur, "actual_minutes": dur, "subject_id": subs[s], "objective": o})
+ 
+ def run():
+     with sync_playwright() as p:
+@@ -117,29 +118,35 @@ def run():
+         first = page.locator("main li").first
+         expect(first).to_contain_text("Implement the AVL tree"); step("sort by title")
+ 
+-        # ---- planner
+-        page.get_by_role("link", name="Planner").click()
++        # ---- focus (the Focus Timer replaced "Plan session")
++        page.get_by_role("link", name="Focus").click()
+         expect(page.get_by_text("Weekly goal")).to_be_visible()
++        expect(page.get_by_role("button", name="Plan session")).to_have_count(0)
+         page.get_by_role("radio", name="Day").click()
+-        expect(page.get_by_text("Graph traversal notes")).to_be_visible()
+-        page.locator("main li").count()
+-        page.get_by_role("checkbox", name="Mark session as completed").first.click()
+-        expect(page.get_by_text("Session completed").last).to_be_visible(); step("planner: complete a session")
++        expect(page.get_by_text("Graph traversal notes")).to_be_visible(); step("focus: today's logged sessions")
+         page.get_by_text("Practice integration").click()
+         dlg = page.get_by_role("dialog")
+-        dlg.get_by_label("Objective").fill("Practice integration by parts")
+-        dlg.get_by_role("button", name="90m").click()
++        dlg.get_by_label("What you worked on").fill("Practice integration by parts")
++        dlg.get_by_label("Time studied (minutes)").fill("50")
+         dlg.get_by_role("button", name="Save changes").click()
+-        expect(page.get_by_text("Practice integration by parts")).to_be_visible(); step("planner: edit a session")
+-        page.get_by_role("button", name="Plan session").first.click()
++        expect(page.get_by_text("Practice integration by parts")).to_be_visible(); step("focus: edit a logged session")
++        # Start the timer, fast-forward its banked time through storage, then finish and log it.
++        page.get_by_role("button", name="Start focus").first.click()
+         dlg = page.get_by_role("dialog")
+-        dlg.get_by_role("button", name="Plan session").click()          # defaults must be valid
+-        expect(page.get_by_text("Session planned").last).to_be_visible(); step("planner: new session uses valid defaults")
+-        page.get_by_role("button", name="Next day").click()
++        dlg.get_by_label("What will you work on?").fill("E2E timer run")
++        dlg.get_by_role("button", name="Start").click()
++        expect(page.get_by_role("timer")).to_be_visible(); step("focus: timer starts")
++        page.evaluate("""() => { const s = JSON.parse(localStorage.getItem('focus-timer')); s.bankedMs = 12 * 60000; s.runningSince = null;
++            const v = JSON.stringify(s); localStorage.setItem('focus-timer', v);
++            window.dispatchEvent(new StorageEvent('storage', { key: 'focus-timer', newValue: v })); }""")
++        page.get_by_role("button", name=re.compile(r"^Finish")).click()
++        expect(page.get_by_text(re.compile(r"^Logged")).last).to_be_visible()
++        expect(page.get_by_text("E2E timer run")).to_be_visible(); step("focus: finishing logs one session")
++        page.get_by_role("button", name="Previous day").click()
+         expect(page.get_by_text("Lab prep")).to_be_visible()
+         page.get_by_role("radio", name="Week").click()
+-        expect(page.get_by_text("Lab prep")).to_be_visible(); step("planner: navigation and week view")
+-        page.screenshot(path=SHOTS + "/20-planner-week.png", full_page=True)
++        expect(page.get_by_text("Lab prep")).to_be_visible(); step("focus: navigation and week view")
++        page.screenshot(path=SHOTS + "/20-focus-week.png", full_page=True)
+ 
+         # ---- calendar
+         page.get_by_role("link", name="Calendar").click()
+@@ -209,8 +216,8 @@ def run():
+         page.get_by_role("button", name="Save changes").click()
+         expect(page.get_by_text("Must be between 15 and 1440 minutes.")).to_be_visible()
+         page.get_by_label("Daily study goal (hours)").fill("2"); step("settings: server validation message shown")
+-        page.get_by_role("link", name="Planner").click()
+-        expect(page.get_by_text("SUN", exact=False).first).to_be_visible(); step("week start preference changes the planner")
++        page.get_by_role("link", name="Focus").click()
++        expect(page.get_by_text("SUN", exact=False).first).to_be_visible(); step("week start preference changes the Focus page")
+         page.get_by_role("link", name="Settings").click()
+         page.get_by_label("Current password").fill("wrong-password")
+         page.get_by_label("New password").fill("brand-new-pass")
+@@ -257,7 +264,7 @@ def run():
+         mp.screenshot(path=SHOTS + "/31-mobile-menu.png")
+         mp.get_by_role("link", name="Tasks").click()
+         mp.wait_for_timeout(500)
+-        for name, path in [("tasks", "/tasks"), ("planner", "/planner"), ("calendar", "/calendar"), ("analytics", "/analytics"), ("settings", "/settings"), ("subjects", "/subjects")]:
++        for name, path in [("tasks", "/tasks"), ("focus", "/focus"), ("calendar", "/calendar"), ("analytics", "/analytics"), ("settings", "/settings"), ("subjects", "/subjects")]:
+             mp.goto(BASE + path); mp.wait_for_load_state("networkidle"); mp.wait_for_timeout(600)
+             ok = mp.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+             mp.screenshot(path=f"{SHOTS}/32-mobile-{name}.png", full_page=True)
+diff --git a/frontend/e2e/run_e2e.py b/frontend/e2e/run_e2e.py
+index 593b0f6..f0d2b87 100644
+--- a/frontend/e2e/run_e2e.py
++++ b/frontend/e2e/run_e2e.py
+@@ -45,8 +45,9 @@ def seed(api):
+              ("Email professor", "other", "low", None, None)]
+     for t, c, p, due, s in tasks:
+         api.post(BASE + "/api/tasks", data={"title": t, "category": c, "priority": p, "due_date": due, "subject_id": subs.get(s) if s else None})
+-    for off, st, dur, s, o in [(0, "09:00", 45, "Data Structures", "Graph traversal notes"), (0, "14:30", 60, "Mathematics", "Practice integration"), (1, "10:00", 90, "Physics", "Lab prep")]:
+-        api.post(BASE + "/api/sessions", data={"session_date": d(off), "start_time": st, "duration_minutes": dur, "subject_id": subs[s], "objective": o})
++    for off, st, dur, s, o in [(0, "09:00", 45, "Data Structures", "Graph traversal notes"), (0, "14:30", 60, "Mathematics", "Practice integration"), (-1, "10:00", 90, "Physics", "Lab prep")]:
++        # finished focus sessions: the timer logs one row when it is finished
++        api.post(BASE + "/api/sessions", data={"session_date": d(off), "start_time": st, "duration_minutes": dur, "actual_minutes": dur, "subject_id": subs[s], "objective": o})
+ 
+ def run():
+     with sync_playwright() as p:
+@@ -118,29 +119,35 @@ def run():
+         first = page.locator("main li").first
+         expect(first).to_contain_text("Implement the AVL tree"); step("sort by title")
+ 
+-        # ---- planner
+-        page.get_by_role("link", name="Planner").click()
++        # ---- focus (the Focus Timer replaced "Plan session")
++        page.get_by_role("link", name="Focus").click()
+         expect(page.get_by_text("Weekly goal")).to_be_visible()
++        expect(page.get_by_role("button", name="Plan session")).to_have_count(0)
+         page.get_by_role("radio", name="Day").click()
+-        expect(page.get_by_text("Graph traversal notes")).to_be_visible()
+-        page.locator("main li").count()
+-        page.get_by_role("checkbox", name="Mark session as completed").first.click()
+-        expect(page.get_by_text("Session completed").last).to_be_visible(); step("planner: complete a session")
++        expect(page.get_by_text("Graph traversal notes")).to_be_visible(); step("focus: today's logged sessions")
+         page.get_by_text("Practice integration").click()
+         dlg = page.get_by_role("dialog")
+-        dlg.get_by_label("Objective").fill("Practice integration by parts")
+-        dlg.get_by_role("button", name="90m").click()
++        dlg.get_by_label("What you worked on").fill("Practice integration by parts")
++        dlg.get_by_label("Time studied (minutes)").fill("50")
+         dlg.get_by_role("button", name="Save changes").click()
+-        expect(page.get_by_text("Practice integration by parts")).to_be_visible(); step("planner: edit a session")
+-        page.get_by_role("button", name="Plan session").first.click()
++        expect(page.get_by_text("Practice integration by parts")).to_be_visible(); step("focus: edit a logged session")
++        # Start the timer, fast-forward its banked time through storage, then finish and log it.
++        page.get_by_role("button", name="Start focus").first.click()
+         dlg = page.get_by_role("dialog")
+-        dlg.get_by_role("button", name="Plan session").click()          # defaults must be valid
+-        expect(page.get_by_text("Session planned").last).to_be_visible(); step("planner: new session uses valid defaults")
+-        page.get_by_role("button", name="Next day").click()
++        dlg.get_by_label("What will you work on?").fill("E2E timer run")
++        dlg.get_by_role("button", name="Start").click()
++        expect(page.get_by_role("timer")).to_be_visible(); step("focus: timer starts")
++        page.evaluate("""() => { const s = JSON.parse(localStorage.getItem('focus-timer')); s.bankedMs = 12 * 60000; s.runningSince = null;
++            const v = JSON.stringify(s); localStorage.setItem('focus-timer', v);
++            window.dispatchEvent(new StorageEvent('storage', { key: 'focus-timer', newValue: v })); }""")
++        page.get_by_role("button", name=re.compile(r"^Finish")).click()
++        expect(page.get_by_text(re.compile(r"^Logged")).last).to_be_visible()
++        expect(page.get_by_text("E2E timer run")).to_be_visible(); step("focus: finishing logs one session")
++        page.get_by_role("button", name="Previous day").click()
+         expect(page.get_by_text("Lab prep")).to_be_visible()
+         page.get_by_role("radio", name="Week").click()
+-        expect(page.get_by_text("Lab prep")).to_be_visible(); step("planner: navigation and week view")
+-        page.screenshot(path=SHOTS + "/20-planner-week.png", full_page=True)
++        expect(page.get_by_text("Lab prep")).to_be_visible(); step("focus: navigation and week view")
++        page.screenshot(path=SHOTS + "/20-focus-week.png", full_page=True)
+ 
+         # ---- calendar
+         page.get_by_role("link", name="Calendar").click()
+@@ -210,8 +217,8 @@ def run():
+         page.get_by_role("button", name="Save changes").click()
+         expect(page.get_by_text("Must be between 15 and 1440 minutes.")).to_be_visible()
+         page.get_by_label("Daily study goal (hours)").fill("2"); step("settings: server validation message shown")
+-        page.get_by_role("link", name="Planner").click()
+-        expect(page.get_by_text("SUN", exact=False).first).to_be_visible(); step("week start preference changes the planner")
++        page.get_by_role("link", name="Focus").click()
++        expect(page.get_by_text("SUN", exact=False).first).to_be_visible(); step("week start preference changes the Focus page")
+         page.get_by_role("link", name="Settings").click()
+         page.get_by_label("Current password").fill("wrong-password")
+         page.get_by_label("New password").fill("brand-new-pass")
+@@ -261,7 +268,7 @@ def run():
+         mp.screenshot(path=SHOTS + "/31-mobile-menu.png")
+         mp.get_by_role("link", name="Tasks").click()
+         mp.wait_for_timeout(500)
+-        for name, path in [("tasks", "/tasks"), ("planner", "/planner"), ("calendar", "/calendar"), ("analytics", "/analytics"), ("settings", "/settings"), ("subjects", "/subjects")]:
++        for name, path in [("tasks", "/tasks"), ("focus", "/focus"), ("calendar", "/calendar"), ("analytics", "/analytics"), ("settings", "/settings"), ("subjects", "/subjects")]:
+             mp.goto(BASE + path); mp.wait_for_load_state("networkidle"); mp.wait_for_timeout(600)
+             ok = mp.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
+             mp.screenshot(path=f"{SHOTS}/32-mobile-{name}.png", full_page=True)
+diff --git a/frontend/src/App.tsx b/frontend/src/App.tsx
+index 2b0a924..c8be40e 100644
+--- a/frontend/src/App.tsx
++++ b/frontend/src/App.tsx
+@@ -14,8 +14,8 @@ import AnalyticsPage from "@/pages/analytics";
+ import AuthPage from "@/pages/auth";
+ import CalendarPage from "@/pages/calendar";
+ import DashboardPage from "@/pages/dashboard";
++import FocusPage from "@/pages/focus";
+ import LandingPage from "@/pages/landing";
+-import PlannerPage from "@/pages/planner";
+ import SettingsPage from "@/pages/settings";
+ import SubjectDetailPage from "@/pages/subject-detail";
+ import SubjectsPage from "@/pages/subjects";
+@@ -70,7 +70,8 @@ function Gate() {
+             <Route element={<AppShell />}>
+               <Route index element={<DashboardPage />} />
+               <Route path="tasks" element={<TasksPage />} />
+-              <Route path="planner" element={<PlannerPage />} />
++              <Route path="focus" element={<FocusPage />} />
++              <Route path="planner" element={<Navigate to="/focus" replace />} />
+               <Route path="calendar" element={<CalendarPage />} />
+               <Route path="subjects" element={<SubjectsPage />} />
+               <Route path="subjects/:id" element={<SubjectDetailPage />} />
+diff --git a/frontend/src/components/app-shell.tsx b/frontend/src/components/app-shell.tsx
+index 68d20ae..5f39339 100644
+--- a/frontend/src/components/app-shell.tsx
++++ b/frontend/src/components/app-shell.tsx
+@@ -1,6 +1,6 @@
+ import {
+-  BarChart3, BookOpen, CalendarClock, CalendarDays, LayoutDashboard, ListChecks,
+-  LogOut, Menu, Settings,
++  BarChart3, BookOpen, CalendarDays, LayoutDashboard, ListChecks,
++  LogOut, Menu, Settings, Timer,
+ } from "lucide-react";
+ import * as React from "react";
+ import { NavLink, Outlet, useLocation } from "react-router-dom";
+@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
+ const NAV = [
+   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
+   { to: "/tasks", label: "Tasks", icon: ListChecks },
+-  { to: "/planner", label: "Planner", icon: CalendarClock },
++  { to: "/focus", label: "Focus", icon: Timer },
+   { to: "/calendar", label: "Calendar", icon: CalendarDays },
+   { to: "/subjects", label: "Subjects", icon: BookOpen },
+   { to: "/analytics", label: "Analytics", icon: BarChart3 },
+diff --git a/frontend/src/components/focus.tsx b/frontend/src/components/focus.tsx
+index 169288d..e68e1e1 100644
+--- a/frontend/src/components/focus.tsx
++++ b/frontend/src/components/focus.tsx
+@@ -6,24 +6,21 @@ import { ColorDot } from "@/components/chips";
+ import { Button } from "@/components/ui/button";
+ import { Modal, useConfirm } from "@/components/ui/dialog";
+ import { Field, Input, Select } from "@/components/ui/form";
+-import { ApiError } from "@/lib/api";
+ import { playChime } from "@/lib/chime";
+ import { todayISO, formatMinutes } from "@/lib/dates";
+ import {
+   begin, elapsedMs, formatClock, loggedMinutes, MAX_LOG_MINUTES, MIN_LOG_MINUTES, parseStored, pause,
+   progress, remainingMs, resume, serialize, statusOf, STORAGE_KEY, type FocusState,
+ } from "@/lib/focus";
+-import {
+-  useCreateSession, useDeleteSession, useMe, useSubjects, useUpdateSession,
+-} from "@/lib/hooks";
++import { useCreateSession, useMe, useSubjects } from "@/lib/hooks";
+ import { errorMessage } from "@/lib/task-actions";
+-import type { ColorKey, StudySession } from "@/lib/types";
++import type { ColorKey } from "@/lib/types";
+ import { cn } from "@/lib/utils";
+ 
+ /* ---------- context ---------- */
+ 
+-export interface QuickStart {
+-  subject_id: number | null;
++export interface FocusStart {
++  subject: { id: number; name: string; color: string } | null;
+   objective: string;
+   minutes: number;
+ }
+@@ -31,12 +28,10 @@ export interface QuickStart {
+ interface FocusApi {
+   /** The running or paused timer, or null. Only one can exist at a time. */
+   active: FocusState | null;
+-  /** Start timing a planned session. */
+-  startSession: (session: StudySession) => void;
+-  /** Create a session for today and start timing it at once. */
+-  startQuick: (input: QuickStart) => Promise<void>;
++  /** Start the timer. Nothing is saved until the user finishes and logs the time. */
++  start: (input: FocusStart) => void;
+   /** Open the "Start focus" form (or the timer, if one is already running). */
+-  openQuickStart: () => void;
++  openQuickStart: (preset?: { subjectId?: number }) => void;
+   /** Open the full-size timer. */
+   openTimer: () => void;
+ }
+@@ -98,13 +93,11 @@ function useNow(running: boolean): number {
+ export function FocusProvider({ children }: { children: React.ReactNode }) {
+   const userId = useMe().data!.id;
+   const confirm = useConfirm();
+-  const update = useUpdateSession();
+   const create = useCreateSession();
+-  const remove = useDeleteSession();
+ 
+   const [state, setState] = React.useState<FocusState | null>(() => readStored(userId));
+   const [expanded, setExpanded] = React.useState(false);
+-  const [quickOpen, setQuickOpen] = React.useState(false);
++  const [quick, setQuick] = React.useState<{ subjectId?: number } | null>(null);
+   const [busy, setBusy] = React.useState(false);
+ 
+   React.useEffect(() => { writeStored(state); }, [state]);
+@@ -121,70 +114,37 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
+ 
+   React.useEffect(() => { if (!state) setExpanded(false); }, [state]);
+ 
+-  const startSession = React.useCallback((session: StudySession) => {
++  const start = React.useCallback((input: FocusStart) => {
+     if (state) {
+-      toast.info("Finish or discard your current focus session first.");
+       setExpanded(true);
+       return;
+     }
+-    if (session.status !== "planned") return;
++    const now = new Date();
+     setState(begin({
+-      userId, sessionId: session.id, ephemeral: false,
+-      label: session.objective || session.subject?.name || "Study session",
+-      subject: session.subject ? { name: session.subject.name, color: session.subject.color } : null,
+-      targetMinutes: session.duration_minutes, startedDay: todayISO(),
+-    }, Date.now()));
++      userId,
++      label: input.objective || input.subject?.name || "Focus session",
++      objective: input.objective,
++      subjectId: input.subject?.id ?? null,
++      subject: input.subject ? { name: input.subject.name, color: input.subject.color } : null,
++      targetMinutes: input.minutes, startedDay: todayISO(), startedTime: format(now, "HH:mm"),
++    }, now.getTime()));
++    setQuick(null);
+     setExpanded(true);
+   }, [state, userId]);
+ 
+-  const startQuick = React.useCallback(async (input: QuickStart) => {
+-    const created = await create.mutateAsync({
+-      subject_id: input.subject_id, objective: input.objective, session_date: todayISO(),
+-      start_time: format(new Date(), "HH:mm"), duration_minutes: input.minutes,
+-    });
+-    setState(begin({
+-      userId, sessionId: created.id, ephemeral: true,
+-      label: created.objective || created.subject?.name || "Focus session",
+-      subject: created.subject ? { name: created.subject.name, color: created.subject.color } : null,
+-      targetMinutes: created.duration_minutes, startedDay: created.session_date,
+-    }, Date.now()));
+-    setQuickOpen(false);
+-    setExpanded(true);
+-  }, [create, userId]);
+-
+   const toggle = React.useCallback(() => {
+     setState((s) => (s ? (statusOf(s) === "running" ? pause(s, Date.now()) : resume(s, Date.now())) : s));
+   }, []);
+ 
+-  async function removeEphemeral(s: FocusState): Promise<boolean> {
+-    if (!s.ephemeral) return true;
+-    try {
+-      await remove.mutateAsync(s.sessionId);
+-    } catch (error) {
+-      if (error instanceof ApiError && error.status === 404) return true;   // already gone
+-      toast.error(errorMessage(error));
+-      return false;
+-    }
+-    return true;
+-  }
+-
+   async function discard() {
+     const s = state;
+     if (!s || busy) return;
+     const ok = await confirm({
+       title: "Discard this focus session?",
+-      description: s.ephemeral
+-        ? "The time won't be logged and the session will be removed."
+-        : "The time won't be logged. Your planned session stays in the planner.",
++      description: "The time won't be logged.",
+       confirmLabel: "Discard", destructive: true,
+     });
+-    if (!ok) return;
+-    setBusy(true);
+-    try {
+-      if (await removeEphemeral(s)) setState(null);
+-    } finally {
+-      setBusy(false);
+-    }
++    if (ok) setState(null);
+   }
+ 
+   async function finish() {
+@@ -197,19 +157,16 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
+         description: `Study time under ${MIN_LOG_MINUTES} minutes can't be logged. Discard this timer?`,
+         confirmLabel: "Discard", destructive: true,
+       });
+-      if (!ok) return;
+-      setBusy(true);
+-      try {
+-        if (await removeEphemeral(s)) setState(null);
+-      } finally {
+-        setBusy(false);
+-      }
++      if (ok) setState(null);
+       return;
+     }
+     setBusy(true);
+     try {
+-      // The work happened on the day the timer started, so the session moves there if needed.
+-      await update.mutateAsync({ id: s.sessionId, status: "completed", actual_minutes: minutes, session_date: s.startedDay });
++      // The work happened on the day the timer started, so that is the day it is recorded on.
++      await create.mutateAsync({
++        subject_id: s.subjectId, objective: s.objective, session_date: s.startedDay,
++        start_time: s.startedTime, duration_minutes: s.targetMinutes, actual_minutes: minutes,
++      });
+       setState(null);
+       toast.success(`Logged ${formatMinutes(minutes)}${s.subject ? ` of ${s.subject.name}` : ""}`);
+     } catch (error) {
+@@ -221,11 +178,10 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
+ 
+   const api = React.useMemo<FocusApi>(() => ({
+     active: state,
+-    startSession,
+-    startQuick,
+-    openQuickStart: () => (state ? setExpanded(true) : setQuickOpen(true)),
++    start,
++    openQuickStart: (preset) => (state ? setExpanded(true) : setQuick(preset ?? {})),
+     openTimer: () => setExpanded(true),
+-  }), [state, startSession, startQuick]);
++  }), [state, start]);
+ 
+   return (
+     <FocusContext.Provider value={api}>
+@@ -235,7 +191,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
+         <FocusLive state={state} expanded={expanded} busy={busy} onExpandedChange={setExpanded}
+           onToggle={toggle} onFinish={() => void finish()} onDiscard={() => void discard()} />
+       )}
+-      <QuickStartDialog open={quickOpen} onOpenChange={setQuickOpen} />
++      <QuickStartDialog preset={quick} onClose={() => setQuick(null)} />
+     </FocusContext.Provider>
+   );
+ }
+@@ -262,14 +218,14 @@ function FocusLive({ state, expanded, busy, onExpandedChange, onToggle, onFinish
+   const done = loggedMinutes(elapsedMs(state, now));
+ 
+   // "Time's up": once per session, and not again after a page reload that lands past zero.
+-  const alertedFor = React.useRef<number | null>(reached ? state.sessionId : null);
++  const alertedFor = React.useRef<number | null>(reached ? state.runId : null);
+   React.useEffect(() => {
+     if (!reached) { alertedFor.current = null; return; }
+-    if (alertedFor.current === state.sessionId) return;
+-    alertedFor.current = state.sessionId;
++    if (alertedFor.current === state.runId) return;
++    alertedFor.current = state.runId;
+     toast.success("Time's up. Nice work!", { description: "Keep going, or finish to log your time.", duration: 12_000 });
+     playChime();
+-  }, [reached, state.sessionId]);
++  }, [reached, state.runId]);
+ 
+   // Show the countdown in the browser tab, so it is visible from other tabs.
+   const baseTitle = React.useRef(document.title);
+@@ -349,29 +305,28 @@ function Ring({ size, stroke, value, className, children }: {
+   );
+ }
+ 
+-/* ---------- "Start focus" without a plan ---------- */
++/* ---------- the "Start focus" form ---------- */
+ 
+ const PRESETS = [15, 25, 45, 60];
+ 
+-function QuickStartDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
++function QuickStartDialog({ preset, onClose }: { preset: { subjectId?: number } | null; onClose: () => void }) {
+   return (
+-    <Modal open={open} onOpenChange={onOpenChange} title="Start focus" description="Start a timer now. Your time is logged as a study session when you finish.">
+-      {open && <QuickStartForm onClose={() => onOpenChange(false)} />}
++    <Modal open={preset !== null} onOpenChange={(open) => { if (!open) onClose(); }} title="Start focus" description="Start a timer now. Your time is logged as a study session when you finish.">
++      {preset !== null && <QuickStartForm subjectId={preset.subjectId} onClose={onClose} />}
+     </Modal>
+   );
+ }
+ 
+-function QuickStartForm({ onClose }: { onClose: () => void }) {
++function QuickStartForm({ subjectId, onClose }: { subjectId?: number; onClose: () => void }) {
+   const me = useMe().data!;
+   const subjects = useSubjects();
+-  const { startQuick } = useFocus();
+-  const [subject, setSubject] = React.useState("");
++  const { start } = useFocus();
++  const [subject, setSubject] = React.useState(subjectId ? String(subjectId) : "");
+   const [objective, setObjective] = React.useState("");
+   const [minutes, setMinutes] = React.useState(String(me.settings.default_session_minutes));
+   const [error, setError] = React.useState("");
+-  const [busy, setBusy] = React.useState(false);
+ 
+-  async function submit(event: React.FormEvent) {
++  function submit(event: React.FormEvent) {
+     event.preventDefault();
+     const value = Number(minutes);
+     if (!Number.isInteger(value) || value < MIN_LOG_MINUTES || value > MAX_LOG_MINUTES) {
+@@ -379,18 +334,15 @@ function QuickStartForm({ onClose }: { onClose: () => void }) {
+       return;
+     }
+     setError("");
+-    setBusy(true);
+-    try {
+-      await startQuick({ subject_id: subject ? Number(subject) : null, objective: objective.trim(), minutes: value });
+-      onClose();
+-    } catch (err) {
+-      toast.error(errorMessage(err));
+-      setBusy(false);
+-    }
++    const chosen = subjects.data?.find((s) => String(s.id) === subject);
++    start({
++      subject: chosen ? { id: chosen.id, name: chosen.name, color: chosen.color } : null,
++      objective: objective.trim(), minutes: value,
++    });
+   }
+ 
+   return (
+-    <form onSubmit={(e) => void submit(e)} noValidate className="space-y-4">
++    <form onSubmit={submit} noValidate className="space-y-4">
+       <Field label="What will you work on?" htmlFor="focus-objective">
+         <Input id="focus-objective" value={objective} onChange={(e) => setObjective(e.target.value)} maxLength={300} placeholder="e.g. Chapter 4 practice problems" autoFocus />
+       </Field>
+@@ -411,24 +363,28 @@ function QuickStartForm({ onClose }: { onClose: () => void }) {
+       </Field>
+       <div className="flex justify-end gap-2 pt-1">
+         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+-        <Button type="submit" loading={busy}><Play />Start</Button>
++        <Button type="submit"><Play />Start</Button>
+       </div>
+     </form>
+   );
+ }
+ 
+-/* ---------- button for session rows ---------- */
++/* ---------- the "Start focus" button used across the app ---------- */
+ 
+-export function FocusStartButton({ session, iconOnly = false }: { session: StudySession; iconOnly?: boolean }) {
+-  const { active, startSession, openTimer } = useFocus();
+-  if (session.status !== "planned") return null;
+-  const mine = active?.sessionId === session.id;
+-  if (mine) {
+-    return iconOnly
+-      ? <Button variant="secondary" size="icon-sm" onClick={openTimer} aria-label="Open focus timer"><Timer /></Button>
+-      : <Button variant="secondary" size="sm" onClick={openTimer}><Timer />In focus</Button>;
++export function StartFocusButton({ subjectId, variant = "default", size, className }: {
++  subjectId?: number;
++  variant?: "default" | "secondary" | "outline" | "ghost";
++  size?: "default" | "sm";
++  className?: string;
++}) {
++  const { active, openQuickStart, openTimer } = useFocus();
++  if (active) {
++    return <Button variant="secondary" size={size} className={className} onClick={openTimer}><Timer />In focus</Button>;
+   }
+-  return iconOnly
+-    ? <Button variant="ghost" size="icon-sm" onClick={() => startSession(session)} aria-label="Start focus timer" title="Start focus timer"><Play /></Button>
+-    : <Button variant="outline" size="sm" onClick={() => startSession(session)} aria-label={`Start focus timer for ${session.objective || session.subject?.name || "study session"}`}><Play />Focus</Button>;
++  return (
++    <Button variant={variant} size={size} className={className}
++      onClick={() => openQuickStart(subjectId ? { subjectId } : undefined)}>
++      <Play />Start focus
++    </Button>
++  );
+ }
+diff --git a/frontend/src/components/forms.tsx b/frontend/src/components/forms.tsx
+index 37e189f..282a6df 100644
+--- a/frontend/src/components/forms.tsx
++++ b/frontend/src/components/forms.tsx
+@@ -5,11 +5,11 @@ import { Button } from "@/components/ui/button";
+ import { useConfirm, Modal } from "@/components/ui/dialog";
+ import { Field, Input, Segmented, Select, Textarea } from "@/components/ui/form";
+ import { ColorDot } from "@/components/chips";
+-import { CATEGORIES, COLORS, DURATION_PRESETS, PRIORITIES } from "@/lib/constants";
+-import { addDaysISO, todayISO } from "@/lib/dates";
++import { CATEGORIES, COLORS, PRIORITIES } from "@/lib/constants";
++import { addDaysISO, formatTime, todayISO } from "@/lib/dates";
+ import { ApiError } from "@/lib/api";
+ import {
+-  useCreateSession, useCreateSubject, useCreateTask, useDeleteSession, useDeleteSubject, useMe,
++  useCreateSubject, useCreateTask, useDeleteSession, useDeleteSubject,
+   useSubjects, useUpdateSession, useUpdateSubject, useUpdateTask,
+ } from "@/lib/hooks";
+ import { errorMessage, useTaskActions } from "@/lib/task-actions";
+@@ -138,50 +138,34 @@ function TaskForm({ task, defaults, onClose }: { task?: Task; defaults?: TaskDef
+   );
+ }
+ 
+-/* ================================================================== session */
++/* ================================================================== focus session */
++// Focus sessions are created by the Focus Timer when it is finished. This dialog only
++// corrects one afterwards (what it was for, how long it really was) or deletes it.
+ 
+-export interface SessionDefaults { subject_id?: number | null; session_date?: string }
+-
+-function defaultStart(date: string) {
+-  if (date !== todayISO()) return "09:00";
+-  const hour = Math.min(new Date().getHours() + 1, 23);
+-  return `${String(hour).padStart(2, "0")}:00`;
+-}
+-
+-function SessionForm({ session, defaults, onClose }: { session?: StudySession; defaults?: SessionDefaults; onClose: () => void }) {
+-  const me = useMe();
++function SessionForm({ session, onClose }: { session: StudySession; onClose: () => void }) {
+   const subjects = useSubjects();
+-  const create = useCreateSession();
+   const update = useUpdateSession();
+   const remove = useDeleteSession();
+   const confirm = useConfirm();
+   const { errors, busy, submit } = useSubmit(onClose);
+ 
+-  const initialDate = session?.session_date ?? defaults?.session_date ?? todayISO();
+-  const [subjectId, setSubjectId] = React.useState(String(session?.subject_id ?? defaults?.subject_id ?? ""));
+-  const [objective, setObjective] = React.useState(session?.objective ?? "");
+-  const [date, setDate] = React.useState(initialDate);
+-  const [start, setStart] = React.useState(session?.start_time ?? defaultStart(initialDate));
+-  const [duration, setDuration] = React.useState(String(session?.duration_minutes ?? me.data?.settings.default_session_minutes ?? 45));
+-  const [actual, setActual] = React.useState(String(session?.actual_minutes ?? ""));
++  const [subjectId, setSubjectId] = React.useState(String(session.subject_id ?? ""));
++  const [objective, setObjective] = React.useState(session.objective);
++  const [actual, setActual] = React.useState(String(session.actual_minutes));
+ 
+   function onSubmit(event: React.FormEvent) {
+     event.preventDefault();
+-    const payload = {
+-      subject_id: subjectId ? Number(subjectId) : null,
+-      objective, session_date: date, start_time: start,
+-      duration_minutes: Number(duration),
+-    };
+-    const extra = session?.status === "completed" && actual ? { actual_minutes: Number(actual) } : {};
+     void submit(
+-      () => (session ? update.mutateAsync({ id: session.id, ...payload, ...extra }) : create.mutateAsync(payload)),
+-      session ? "Session updated" : "Session planned",
++      () => update.mutateAsync({
++        id: session.id, subject_id: subjectId ? Number(subjectId) : null,
++        objective, actual_minutes: Number(actual),
++      }),
++      "Session updated",
+     );
+   }
+ 
+   async function onDelete() {
+-    if (!session) return;
+-    const ok = await confirm({ title: "Delete this session?", description: "This cannot be undone.", confirmLabel: "Delete", destructive: true });
++    const ok = await confirm({ title: "Delete this focus session?", description: "Its time will no longer count towards your totals. This cannot be undone.", confirmLabel: "Delete", destructive: true });
+     if (!ok) return;
+     try {
+       await remove.mutateAsync(session.id);
+@@ -195,40 +179,23 @@ function SessionForm({ session, defaults, onClose }: { session?: StudySession; d
+   return (
+     <form onSubmit={onSubmit} noValidate>
+       <div className="space-y-4">
++        <p className="text-[13px] text-muted-foreground">
++          Started {session.session_date} at {formatTime(session.start_time)}
++        </p>
++        <Field label="What you worked on" htmlFor="session-objective" error={errors.objective}>
++          <Input id="session-objective" value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="e.g. Chapter 4 practice problems" maxLength={300} autoFocus />
++        </Field>
+         <Field label="Subject" htmlFor="session-subject" error={errors.subject_id}>
+-          <Select id="session-subject" value={subjectId} onChange={(e) => setSubjectId(e.target.value)} autoFocus>
++          <Select id="session-subject" value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
+             <option value="">No subject</option>
+             {subjects.data?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+           </Select>
+         </Field>
+-        <Field label="Objective" htmlFor="session-objective" error={errors.objective} hint="What do you want to get done?">
+-          <Input id="session-objective" value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="e.g. Finish chapter 4 exercises" maxLength={300} />
++        <Field label="Time studied (minutes)" htmlFor="session-actual" error={errors.actual_minutes}>
++          <Input id="session-actual" type="number" min={5} max={480} value={actual} onChange={(e) => setActual(e.target.value)} aria-invalid={!!errors.actual_minutes} />
+         </Field>
+-        <div className="grid gap-4 sm:grid-cols-2">
+-          <Field label="Date" htmlFor="session-date" error={errors.session_date}>
+-            <Input id="session-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-invalid={!!errors.session_date} />
+-          </Field>
+-          <Field label="Start time" htmlFor="session-start" error={errors.start_time}>
+-            <Input id="session-start" type="time" value={start} onChange={(e) => setStart(e.target.value)} aria-invalid={!!errors.start_time} />
+-          </Field>
+-        </div>
+-        <Field label="Duration (minutes)" htmlFor="session-duration" error={errors.duration_minutes}>
+-          <Input id="session-duration" type="number" min={5} max={480} step={5} value={duration} onChange={(e) => setDuration(e.target.value)} aria-invalid={!!errors.duration_minutes} />
+-          <div className="mt-1.5 flex flex-wrap gap-1.5">
+-            {DURATION_PRESETS.map((minutes) => (
+-              <Button key={minutes} size="sm" variant={Number(duration) === minutes ? "default" : "secondary"} onClick={() => setDuration(String(minutes))}>
+-                {minutes}m
+-              </Button>
+-            ))}
+-          </div>
+-        </Field>
+-        {session?.status === "completed" && (
+-          <Field label="Time actually studied (minutes)" htmlFor="session-actual" error={errors.actual_minutes}>
+-            <Input id="session-actual" type="number" min={5} max={480} value={actual} onChange={(e) => setActual(e.target.value)} />
+-          </Field>
+-        )}
+       </div>
+-      <Footer busy={busy} label={session ? "Save changes" : "Plan session"} onCancel={onClose} onDelete={session ? onDelete : undefined} />
++      <Footer busy={busy} label="Save changes" onCancel={onClose} onDelete={onDelete} />
+     </form>
+   );
+ }
+@@ -256,8 +223,7 @@ function SubjectForm({ subject, onClose }: { subject?: Subject; onClose: () => v
+ 
+   async function onDelete() {
+     if (!subject) return;
+-    const { total_tasks, sessions_completed, sessions_planned } = subject.stats;
+-    const sessions = sessions_completed + sessions_planned;
++    const { total_tasks, sessions_completed: sessions } = subject.stats;
+     const ok = await confirm({
+       title: `Delete ${subject.name}?`,
+       description: total_tasks + sessions > 0
+@@ -312,13 +278,12 @@ function SubjectForm({ subject, onClose }: { subject?: Subject; onClose: () => v
+ 
+ type Open =
+   | { kind: "task"; task?: Task; defaults?: TaskDefaults }
+-  | { kind: "session"; session?: StudySession; defaults?: SessionDefaults }
++  | { kind: "session"; session: StudySession }
+   | { kind: "subject"; subject?: Subject };
+ 
+ interface Dialogs {
+   newTask: (defaults?: TaskDefaults) => void;
+   editTask: (task: Task) => void;
+-  newSession: (defaults?: SessionDefaults) => void;
+   editSession: (session: StudySession) => void;
+   newSubject: () => void;
+   editSubject: (subject: Subject) => void;
+@@ -338,7 +303,6 @@ export function DialogsProvider({ children }: { children: React.ReactNode }) {
+   const api = React.useMemo<Dialogs>(() => ({
+     newTask: (defaults) => setOpen({ kind: "task", defaults }),
+     editTask: (task) => setOpen({ kind: "task", task }),
+-    newSession: (defaults) => setOpen({ kind: "session", defaults }),
+     editSession: (session) => setOpen({ kind: "session", session }),
+     newSubject: () => setOpen({ kind: "subject" }),
+     editSubject: (subject) => setOpen({ kind: "subject", subject }),
+@@ -350,8 +314,8 @@ export function DialogsProvider({ children }: { children: React.ReactNode }) {
+       <Modal open={open?.kind === "task"} onOpenChange={(o) => !o && close()} title={open?.kind === "task" && open.task ? "Edit task" : "New task"}>
+         {open?.kind === "task" && <TaskForm key={open.task?.id ?? "new"} task={open.task} defaults={open.defaults} onClose={close} />}
+       </Modal>
+-      <Modal open={open?.kind === "session"} onOpenChange={(o) => !o && close()} title={open?.kind === "session" && open.session ? "Edit study session" : "Plan a study session"}>
+-        {open?.kind === "session" && <SessionForm key={open.session?.id ?? "new"} session={open.session} defaults={open.defaults} onClose={close} />}
++      <Modal open={open?.kind === "session"} onOpenChange={(o) => !o && close()} title="Edit focus session">
++        {open?.kind === "session" && <SessionForm key={open.session.id} session={open.session} onClose={close} />}
+       </Modal>
+       <Modal open={open?.kind === "subject"} onOpenChange={(o) => !o && close()} title={open?.kind === "subject" && open.subject ? "Edit subject" : "New subject"}>
+         {open?.kind === "subject" && <SubjectForm key={open.subject?.id ?? "new"} subject={open.subject} onClose={close} />}
+diff --git a/frontend/src/components/new-menu.tsx b/frontend/src/components/new-menu.tsx
+index caa5d40..533f45a 100644
+--- a/frontend/src/components/new-menu.tsx
++++ b/frontend/src/components/new-menu.tsx
+@@ -1,5 +1,5 @@
+ import * as Menu from "@radix-ui/react-dropdown-menu";
+-import { BookOpen, CalendarClock, ListChecks, Plus, Timer } from "lucide-react";
++import { BookOpen, ListChecks, Plus, Timer } from "lucide-react";
+ import { Button } from "@/components/ui/button";
+ import { useFocus } from "@/components/focus";
+ import { useDialogs } from "@/components/forms";
+@@ -7,7 +7,7 @@ import { useDialogs } from "@/components/forms";
+ const itemClass = "flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-2 text-sm outline-none data-[highlighted]:bg-muted [&_svg]:size-4 [&_svg]:text-muted-foreground";
+ 
+ export function NewMenu({ iconOnly = false, className }: { iconOnly?: boolean; className?: string }) {
+-  const { newTask, newSession, newSubject } = useDialogs();
++  const { newTask, newSubject } = useDialogs();
+   const { openQuickStart } = useFocus();
+   return (
+     <Menu.Root>
+@@ -19,10 +19,9 @@ export function NewMenu({ iconOnly = false, className }: { iconOnly?: boolean; c
+       <Menu.Portal>
+         <Menu.Content align="start" sideOffset={6} className="z-50 min-w-48 rounded-lg border bg-card p-1 shadow-lg animate-fade-in">
+           <Menu.Item className={itemClass} onSelect={() => newTask()}><ListChecks />New task</Menu.Item>
+-          <Menu.Item className={itemClass} onSelect={() => newSession()}><CalendarClock />Study session</Menu.Item>
+           <Menu.Item className={itemClass} onSelect={() => newSubject()}><BookOpen />Subject</Menu.Item>
+           <Menu.Separator className="my-1 h-px bg-border" />
+-          <Menu.Item className={itemClass} onSelect={() => openQuickStart()}><Timer />Start focus timer</Menu.Item>
++          <Menu.Item className={itemClass} onSelect={() => openQuickStart()}><Timer />Start focus</Menu.Item>
+         </Menu.Content>
+       </Menu.Portal>
+     </Menu.Root>
+diff --git a/frontend/src/components/session-card.tsx b/frontend/src/components/session-card.tsx
+index b77cbe8..a5d63e6 100644
+--- a/frontend/src/components/session-card.tsx
++++ b/frontend/src/components/session-card.tsx
+@@ -1,53 +1,34 @@
+-import { Check, Clock } from "lucide-react";
++import { Clock, Timer } from "lucide-react";
+ import { SubjectChip } from "@/components/chips";
+-import { FocusStartButton } from "@/components/focus";
+ import { useDialogs } from "@/components/forms";
+-import { Badge } from "@/components/ui/card";
+ import { endTime, formatMinutes, formatTime } from "@/lib/dates";
+-import { useSessionActions } from "@/lib/session-actions";
+ import type { StudySession } from "@/lib/types";
+-import { cn } from "@/lib/utils";
+ 
+-export function SessionCard({ session, today, showDate = false }: { session: StudySession; today: string; showDate?: boolean }) {
++/** One finished focus session. Click it to correct or delete it. */
++export function SessionCard({ session, showDate = false }: { session: StudySession; showDate?: boolean }) {
+   const { editSession } = useDialogs();
+-  const { toggle } = useSessionActions();
+-  const done = session.status === "completed";
+-  const missed = !done && session.session_date < today;
+-  const minutes = done ? (session.actual_minutes ?? session.duration_minutes) : session.duration_minutes;
+ 
+   return (
+     <div className="group flex items-start gap-3 border-b px-4 py-3 last:border-b-0 hover:bg-muted/50">
+-      <button
+-        type="button"
+-        role="checkbox"
+-        aria-checked={done}
+-        aria-label={done ? "Mark session as planned" : "Mark session as completed"}
+-        onClick={() => toggle(session)}
+-        className={cn(
+-          "mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-md border-[1.5px] transition-colors",
+-          done ? "border-success bg-success text-white" : "border-input hover:border-success",
+-        )}
+-      >
+-        {done && <Check className="size-3" strokeWidth={3} aria-hidden />}
+-      </button>
++      <span className="mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary" aria-hidden>
++        <Timer className="size-3" />
++      </span>
+       <div className="min-w-0 flex-1">
+-        <button type="button" onClick={() => editSession(session)} className="block max-w-full text-left">
+-          <span className={cn("block truncate text-sm font-medium", done && "text-muted-foreground line-through")}>
+-            {session.objective || session.subject?.name || "Study session"}
++        <button type="button" onClick={() => editSession(session)} className="block max-w-full text-left" aria-label={`Edit focus session: ${session.objective || session.subject?.name || "Focus session"}`}>
++          <span className="block truncate text-sm font-medium">
++            {session.objective || session.subject?.name || "Focus session"}
+           </span>
+         </button>
+         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+           <span className="inline-flex items-center gap-1">
+             <Clock className="size-3.5" aria-hidden />
+             {showDate && `${session.session_date} · `}
+-            {formatTime(session.start_time)} – {formatTime(endTime(session.start_time, session.duration_minutes))}
++            {formatTime(session.start_time)} – {formatTime(endTime(session.start_time, session.actual_minutes))}
+           </span>
+-          <span>{formatMinutes(minutes)}</span>
++          <span>{formatMinutes(session.actual_minutes)}</span>
+           {session.objective && <SubjectChip subject={session.subject} />}
+-          {missed && <Badge className="bg-destructive-soft text-destructive">Missed</Badge>}
+         </div>
+       </div>
+-      <div className="shrink-0 self-center"><FocusStartButton session={session} /></div>
+     </div>
+   );
+ }
+diff --git a/frontend/src/lib/focus.test.ts b/frontend/src/lib/focus.test.ts
+index 11f6398..78ecf27 100644
+--- a/frontend/src/lib/focus.test.ts
++++ b/frontend/src/lib/focus.test.ts
+@@ -9,8 +9,9 @@ const T0 = 1_700_000_000_000;
+ 
+ const fresh = (overrides: Partial<FocusState> = {}): FocusState => ({
+   ...begin({
+-    userId: 7, sessionId: 12, ephemeral: false, label: "Chapter 4", subject: { name: "Physics", color: "blue" },
+-    targetMinutes: 25, startedDay: "2026-12-09",
++    userId: 7, label: "Chapter 4", objective: "Chapter 4", subjectId: 3,
++    subject: { name: "Physics", color: "blue" }, targetMinutes: 25, startedDay: "2026-12-09",
++    startedTime: "14:30",
+   }, T0),
+   ...overrides,
+ });
+@@ -113,11 +114,21 @@ describe("persistence", () => {
+     expect(parseStored(serialize(s), 7)).toEqual(s);
+   });
+ 
+-  it("round-trips a paused timer with a quick-focus session", () => {
+-    const s = pause(fresh({ ephemeral: true, subject: null }), T0 + 3 * MIN);
++  it("round-trips a paused timer with no subject", () => {
++    const s = pause(fresh({ subject: null, subjectId: null, objective: "" }), T0 + 3 * MIN);
+     expect(parseStored(serialize(s), 7)).toEqual(s);
+   });
+ 
++  it("drops a timer saved before sessions were created on finish (old format)", () => {
++    const old = { userId: 7, sessionId: 12, ephemeral: false, label: "Old", subject: null, targetMinutes: 25,
++      startedDay: "2026-12-09", bankedMs: 0, runningSince: T0 };
++    expect(parseStored(JSON.stringify(old), 7)).toBeNull();
++  });
++
++  it("starts a run whose id is its start time", () => {
++    expect(fresh().runId).toBe(T0);
++  });
++
+   it("rejects a timer saved by a different user", () => {
+     expect(parseStored(serialize(fresh()), 8)).toBeNull();
+   });
+@@ -134,15 +145,18 @@ describe("persistence", () => {
+   it("rejects entries with wrong or out-of-range fields", () => {
+     const base = JSON.parse(serialize(fresh())) as Record<string, unknown>;
+     const bad = (patch: Record<string, unknown>) => parseStored(JSON.stringify({ ...base, ...patch }), 7);
+-    expect(bad({ sessionId: "12" })).toBeNull();
+-    expect(bad({ sessionId: 1.5 })).toBeNull();
++    expect(bad({ runId: "12" })).toBeNull();
++    expect(bad({ runId: 1.5 })).toBeNull();
++    expect(bad({ subjectId: "3" })).toBeNull();
++    expect(bad({ objective: 5 })).toBeNull();
++    expect(bad({ startedTime: "9:05" })).toBeNull();
++    expect(bad({ startedTime: "24:00" })).toBeNull();
+     expect(bad({ targetMinutes: 2 })).toBeNull();
+     expect(bad({ targetMinutes: 9999 })).toBeNull();
+     expect(bad({ bankedMs: -1 })).toBeNull();
+     expect(bad({ bankedMs: "0" })).toBeNull();
+     expect(bad({ runningSince: "now" })).toBeNull();
+     expect(bad({ startedDay: "yesterday" })).toBeNull();
+-    expect(bad({ ephemeral: "yes" })).toBeNull();
+     expect(bad({ subject: { name: 5, color: "blue" } })).toBeNull();
+     expect(bad({ label: undefined })).toBeNull();
+   });
+diff --git a/frontend/src/lib/focus.ts b/frontend/src/lib/focus.ts
+index e34184a..1901ee0 100644
+--- a/frontend/src/lib/focus.ts
++++ b/frontend/src/lib/focus.ts
+@@ -14,18 +14,22 @@ export const STORAGE_KEY = "focus-timer";
+ 
+ export interface FocusState {
+   userId: number;
+-  /** The study session this timer is logging time against. */
+-  sessionId: number;
+   /**
+-   * True when the session was created by "Start focus" (no plan beforehand). Discarding
+-   * such a timer also removes the session, so no empty "planned" entry is left behind.
++   * Identifies this run (the epoch ms when it started). The server only learns about a run when
++   * it is finished and logged, so nothing exists there while the timer is running.
+    */
+-  ephemeral: boolean;
++  runId: number;
++  /** What the timer shows: the objective, or the subject name, or a default. */
+   label: string;
++  /** What the user typed for "What will you work on?" (may be empty). Saved with the session. */
++  objective: string;
++  subjectId: number | null;
+   subject: { name: string; color: string } | null;
+   targetMinutes: number;
+   /** The user's local date when the timer was started (YYYY-MM-DD). */
+   startedDay: string;
++  /** The user's local time when the timer was started (HH:MM). */
++  startedTime: string;
+   /** Time banked from earlier runs, before the current one (ms). */
+   bankedMs: number;
+   /** Epoch ms when the current run began, or null while paused. */
+@@ -35,10 +39,10 @@ export interface FocusState {
+ export type FocusStatus = "running" | "paused";
+ 
+ export function begin(
+-  init: Omit<FocusState, "bankedMs" | "runningSince">,
++  init: Omit<FocusState, "runId" | "bankedMs" | "runningSince">,
+   now: number,
+ ): FocusState {
+-  return { ...init, bankedMs: 0, runningSince: now };
++  return { ...init, runId: now, bankedMs: 0, runningSince: now };
+ }
+ 
+ export const statusOf = (s: FocusState): FocusStatus => (s.runningSince === null ? "paused" : "running");
+@@ -120,9 +124,13 @@ export function parseStored(raw: string | null, userId: number): FocusState | nu
+     (typeof subject === "object" && subject !== null &&
+       typeof (subject as Record<string, unknown>).name === "string" &&
+       typeof (subject as Record<string, unknown>).color === "string");
++  // A timer saved before the Focus Timer replaced session planning has no `runId`, so it is
++  // dropped here. Its server-side session no longer exists either.
+   if (
+-    d.userId !== userId || !isInt(d.sessionId) || typeof d.ephemeral !== "boolean" ||
+-    typeof d.label !== "string" || !validSubject ||
++    d.userId !== userId || !isInt(d.runId) ||
++    typeof d.label !== "string" || typeof d.objective !== "string" ||
++    !(d.subjectId === null || isInt(d.subjectId)) || !validSubject ||
++    typeof d.startedTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.startedTime) ||
+     !isInt(d.targetMinutes) || d.targetMinutes < MIN_LOG_MINUTES || d.targetMinutes > MAX_LOG_MINUTES ||
+     typeof d.startedDay !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d.startedDay) ||
+     !isFiniteNumber(d.bankedMs) || d.bankedMs < 0 ||
+diff --git a/frontend/src/lib/hooks.ts b/frontend/src/lib/hooks.ts
+index bf19d6e..88e116e 100644
+--- a/frontend/src/lib/hooks.ts
++++ b/frontend/src/lib/hooks.ts
+@@ -38,7 +38,7 @@ export const useTasks = (filters: TaskFilters, enabled = true) =>
+     enabled,
+   });
+ 
+-export interface SessionFilters { date_from?: string; date_to?: string; subject_id?: string; status?: "planned" | "completed" }
++export interface SessionFilters { date_from?: string; date_to?: string; subject_id?: string }
+ 
+ export const useSessions = (filters: SessionFilters, enabled = true) =>
+   useQuery({
+@@ -95,18 +95,20 @@ export const useUpdateSubject = () =>
+   useWrite(({ id, ...data }: { id: number } & SubjectInput) => api.patch<Subject>(`/subjects/${id}`, data));
+ export const useDeleteSubject = () => useWrite((id: number) => api.del(`/subjects/${id}`));
+ 
+-export interface SessionInput {
+-  subject_id?: number | null;
+-  objective?: string;
+-  session_date?: string;
+-  start_time?: string;
+-  duration_minutes?: number;
+-  status?: "planned" | "completed";
+-  actual_minutes?: number | null;
++/** A finished Focus Timer run, as sent when the timer is finished. */
++export interface SessionCreate {
++  subject_id: number | null;
++  objective: string;
++  session_date: string;
++  start_time: string;
++  duration_minutes: number;
++  actual_minutes: number;
+ }
+-export const useCreateSession = () => useWrite((data: SessionInput) => api.post<StudySession>("/sessions", data));
++/** What can be corrected afterwards. */
++export interface SessionEdit { subject_id?: number | null; objective?: string; actual_minutes?: number }
++export const useCreateSession = () => useWrite((data: SessionCreate) => api.post<StudySession>("/sessions", data));
+ export const useUpdateSession = () =>
+-  useWrite(({ id, ...data }: { id: number } & SessionInput) => api.patch<StudySession>(`/sessions/${id}`, data));
++  useWrite(({ id, ...data }: { id: number } & SessionEdit) => api.patch<StudySession>(`/sessions/${id}`, data));
+ export const useDeleteSession = () => useWrite((id: number) => api.del(`/sessions/${id}`));
+ 
+ /* ---------- account ---------- */
+diff --git a/frontend/src/lib/session-actions.ts b/frontend/src/lib/session-actions.ts
+deleted file mode 100644
+index b979d56..0000000
+--- a/frontend/src/lib/session-actions.ts
++++ /dev/null
+@@ -1,17 +0,0 @@
+-import { toast } from "sonner";
+-import { useUpdateSession } from "./hooks";
+-import { errorMessage } from "./task-actions";
+-import type { StudySession } from "./types";
+-
+-export function useSessionActions() {
+-  const update = useUpdateSession();
+-  async function toggle(session: StudySession) {
+-    try {
+-      await update.mutateAsync({ id: session.id, status: session.status === "completed" ? "planned" : "completed" });
+-      if (session.status === "planned") toast.success("Session completed");
+-    } catch (error) {
+-      toast.error(errorMessage(error));
+-    }
+-  }
+-  return { toggle };
+-}
+diff --git a/frontend/src/lib/types.ts b/frontend/src/lib/types.ts
+index 2658b1c..615282a 100644
+--- a/frontend/src/lib/types.ts
++++ b/frontend/src/lib/types.ts
+@@ -27,9 +27,10 @@ export interface StudySession {
+   objective: string;
+   session_date: string;
+   start_time: string;
++  /** The length the timer was set to. */
+   duration_minutes: number;
+-  status: "planned" | "completed";
+-  actual_minutes: number | null;
++  /** The time actually logged. */
++  actual_minutes: number;
+   created_at: string;
+ }
+ 
+@@ -40,7 +41,6 @@ export interface SubjectStats {
+   progress: number;
+   study_minutes: number;
+   sessions_completed: number;
+-  sessions_planned: number;
+ }
+ 
+ export interface Subject {
+@@ -93,7 +93,6 @@ export interface Analytics {
+     completion_rate: number | null;
+     on_time_rate: number | null;
+     study_minutes: number;
+-    sessions_planned: number;
+     sessions_completed: number;
+     streak: number;
+   };
+diff --git a/frontend/src/pages/analytics.tsx b/frontend/src/pages/analytics.tsx
+index 3329b8c..eb93725 100644
+--- a/frontend/src/pages/analytics.tsx
++++ b/frontend/src/pages/analytics.tsx
+@@ -26,7 +26,7 @@ function Content({ a }: { a: Analytics }) {
+       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+         <StatCard label="Tasks completed" value={s.tasks_completed} icon={<CheckCircle2 />} hint={`Last ${days} days`} />
+         <StatCard label="Study time" value={formatMinutes(s.study_minutes)} icon={<Clock />}
+-          hint={s.sessions_planned > 0 ? `${s.sessions_completed} of ${plural(s.sessions_planned, "session")} done` : "No sessions planned"} />
++          hint={s.sessions_completed > 0 ? plural(s.sessions_completed, "focus session") : "No focus sessions"} />
+         <StatCard label="Completion rate" value={percent(s.completion_rate)} icon={<Percent />}
+           hint={s.tasks_due > 0 ? `${s.tasks_due_completed} of ${plural(s.tasks_due, "task")} due` : "No tasks were due"} />
+         <StatCard label="Finished on time" value={percent(s.on_time_rate)} icon={<Timer />} hint="Completed by the due date" />
+@@ -37,7 +37,7 @@ function Content({ a }: { a: Analytics }) {
+           <CardHeader title="Study time per day" action={<span className="text-xs text-muted-foreground">{formatMinutes(s.study_minutes)} total</span>} />
+           <div className="px-3 pb-3 pt-2">
+             {s.study_minutes === 0
+-              ? <EmptyState icon={<Clock />} title="No completed sessions in this period" description="Mark study sessions as done to see them here." className="py-10" />
++              ? <EmptyState icon={<Clock />} title="No focus sessions in this period" description="Finish a focus timer to see it here." className="py-10" />
+               : <DayBars data={a.daily} field="study_minutes" formatValue={formatMinutes} />}
+           </div>
+         </Card>
+@@ -52,7 +52,7 @@ function Content({ a }: { a: Analytics }) {
+         <Card>
+           <CardHeader title="Study time by subject" />
+           {study.length === 0 ? (
+-            <EmptyState icon={<BarChart3 />} title="Nothing to compare yet" description="Complete sessions that belong to a subject." className="py-10" />
++            <EmptyState icon={<BarChart3 />} title="Nothing to compare yet" description="Log focus sessions for a subject." className="py-10" />
+           ) : (
+             <div className="flex flex-col items-center gap-4 p-5 sm:flex-row">
+               <SubjectDonut data={study.map((x) => ({ name: x.name, color: x.color, value: x.study_minutes }))} />
+diff --git a/frontend/src/pages/calendar.tsx b/frontend/src/pages/calendar.tsx
+index 16ec812..eec1423 100644
+--- a/frontend/src/pages/calendar.tsx
++++ b/frontend/src/pages/calendar.tsx
+@@ -30,8 +30,8 @@ function TaskPill({ task, onOpen }: { task: Task; onOpen: (task: Task) => void }
+ function SessionPill({ session, onOpen }: { session: StudySession; onOpen: (s: StudySession) => void }) {
+   return (
+     <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(session); }}
+-      title={session.objective || session.subject?.name || "Study session"}
+-      className={cn("flex w-full items-center gap-1 truncate rounded-[4px] bg-primary-soft px-1.5 py-0.5 text-left text-[11px] leading-4 text-primary hover:brightness-95", session.status === "completed" && "opacity-60")}>
++      title={session.objective || session.subject?.name || "Focus session"}
++      className="flex w-full items-center gap-1 truncate rounded-[4px] bg-primary-soft px-1.5 py-0.5 text-left text-[11px] leading-4 text-primary hover:brightness-95">
+       <Clock className="size-3 shrink-0" aria-hidden />
+       <span className="truncate">{formatTime(session.start_time)} {session.objective || session.subject?.name || "Study"}</span>
+     </button>
+@@ -41,7 +41,7 @@ function SessionPill({ session, onOpen }: { session: StudySession; onOpen: (s: S
+ export default function CalendarPage() {
+   const me = useMe().data!;
+   const today = useToday();
+-  const { newTask, newSession, editTask, editSession } = useDialogs();
++  const { newTask, editTask, editSession } = useDialogs();
+   const weekStart = me.settings.week_starts_on;
+   const [view, setView] = React.useState<"month" | "week">("month");
+   const [anchor, setAnchor] = React.useState(() => parseDay(today));
+@@ -94,9 +94,8 @@ export default function CalendarPage() {
+ 
+   return (
+     <>
+-      <PageHeader title="Calendar" description="Deadlines and study sessions at a glance."
++      <PageHeader title="Calendar" description="Deadlines and focus sessions at a glance."
+         actions={<>
+-          <Button variant="outline" onClick={() => newSession({ session_date: selected })}><Clock />Plan session</Button>
+           <Button onClick={() => newTask({ due_date: selected })}><Plus />New task</Button>
+         </>} />
+ 
+@@ -108,7 +107,7 @@ export default function CalendarPage() {
+         <div className="ml-auto flex items-center gap-3">
+           <span className="hidden items-center gap-3 text-xs text-muted-foreground sm:flex">
+             <span className="flex items-center gap-1.5"><span className="h-3 w-1 rounded-sm bg-muted-foreground/60" />Task due</span>
+-            <span className="flex items-center gap-1.5"><Clock className="size-3 text-primary" />Study session</span>
++            <span className="flex items-center gap-1.5"><Clock className="size-3 text-primary" />Focus session</span>
+           </span>
+           <Segmented<"month" | "week"> label="View" value={view} onChange={setView} options={[{ value: "month", label: "Month" }, { value: "week", label: "Week" }]} />
+         </div>
+@@ -131,11 +130,11 @@ export default function CalendarPage() {
+             <CardHeader title={format(parseDay(selected), "EEEE, MMMM d")} className="pb-3"
+               action={<div className="flex gap-1"><Button variant="ghost" size="icon-sm" aria-label="Add task on this day" onClick={() => newTask({ due_date: selected })}><Plus /></Button></div>} />
+             {chosen.sessions.length + chosen.tasks.length === 0 ? (
+-              <EmptyState icon={<CalendarDays />} title="Nothing on this day" description="Add a task or plan a study session."
+-                action={<div className="flex gap-2"><Button size="sm" onClick={() => newTask({ due_date: selected })}>Add task</Button><Button size="sm" variant="outline" onClick={() => newSession({ session_date: selected })}>Plan session</Button></div>} className="py-8" />
++              <EmptyState icon={<CalendarDays />} title="Nothing on this day" description="Add a task due on this day."
++                action={<Button size="sm" onClick={() => newTask({ due_date: selected })}>Add task</Button>} className="py-8" />
+             ) : (
+               <div className="border-t">
+-                {chosen.sessions.map((s) => <SessionCard key={s.id} session={s} today={today} />)}
++                {chosen.sessions.map((s) => <SessionCard key={s.id} session={s} />)}
+                 <TaskList tasks={chosen.tasks} today={today} showDue={false} />
+               </div>
+             )}
+diff --git a/frontend/src/pages/dashboard.tsx b/frontend/src/pages/dashboard.tsx
+index baec4dc..ddb91f4 100644
+--- a/frontend/src/pages/dashboard.tsx
++++ b/frontend/src/pages/dashboard.tsx
+@@ -4,7 +4,7 @@ import { QueryState } from "@/components/async";
+ import { PageHeader } from "@/components/app-shell";
+ import { LazyDayBars as DayBars } from "@/components/charts-lazy";
+ import { ColorDot } from "@/components/chips";
+-import { useFocus } from "@/components/focus";
++import { StartFocusButton, useFocus } from "@/components/focus";
+ import { useDialogs } from "@/components/forms";
+ import { SessionCard } from "@/components/session-card";
+ import { TaskList } from "@/components/task-list";
+@@ -28,7 +28,7 @@ function DashboardSkeleton() {
+ }
+ 
+ function DashboardContent({ d }: { d: Dashboard }) {
+-  const { newTask, newSession, newSubject } = useDialogs();
++  const { newTask, newSubject } = useDialogs();
+   const goal = d.daily_goal_minutes;
+   const overdue = d.totals.overdue_tasks;
+   const todayEmpty = d.today_tasks.length === 0 && d.today_sessions.length === 0;
+@@ -44,21 +44,21 @@ function DashboardContent({ d }: { d: Dashboard }) {
+         <StatCard label="Studied today" value={formatMinutes(d.study_minutes_today)} icon={<Target />}
+           hint={<><span>Goal {formatMinutes(goal)}</span><ProgressBar className="mt-2" value={d.study_minutes_today / goal} label="Daily study goal" /></>} />
+         <StatCard label="Day streak" value={`${d.streak} ${d.streak === 1 ? "day" : "days"}`} icon={<Flame />}
+-          hint={d.streak > 0 ? "Keep it going" : "Finish a task or session"} tone={d.streak > 0 ? "success" : "default"} />
++          hint={d.streak > 0 ? "Keep it going" : "Finish a task or focus session"} tone={d.streak > 0 ? "success" : "default"} />
+       </div>
+ 
+       <div className="grid gap-4 lg:grid-cols-3">
+         <div className="space-y-4 lg:col-span-2">
+           <Card>
+-            <CardHeader title="Today" action={<Button variant="ghost" size="sm" asChild><Link to="/planner">Open planner</Link></Button>} className="pb-3" />
++            <CardHeader title="Today" action={<Button variant="ghost" size="sm" asChild><Link to="/focus">Open focus</Link></Button>} className="pb-3" />
+             {todayEmpty ? (
+-              <EmptyState icon={<CheckCircle2 />} title="Nothing scheduled for today" description="Add a task due today or plan a study session."
+-                action={<div className="flex gap-2"><Button onClick={() => newTask({ due_date: d.today })}><Plus />Add task</Button><Button variant="outline" onClick={() => newSession({ session_date: d.today })}>Plan session</Button></div>} />
++              <EmptyState icon={<CheckCircle2 />} title="Nothing scheduled for today" description="Add a task due today or start a focus session."
++                action={<div className="flex gap-2"><Button onClick={() => newTask({ due_date: d.today })}><Plus />Add task</Button><StartFocusButton variant="outline" /></div>} />
+             ) : (
+               <div className="border-t">
+                 {d.today_sessions.length > 0 && <>
+-                  {d.today_tasks.length > 0 && <h3 className="border-b bg-muted/40 px-4 py-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Study sessions</h3>}
+-                  {d.today_sessions.map((s) => <SessionCard key={s.id} session={s} today={d.today} />)}
++                  {d.today_tasks.length > 0 && <h3 className="border-b bg-muted/40 px-4 py-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Focus sessions</h3>}
++                  {d.today_sessions.map((s) => <SessionCard key={s.id} session={s} />)}
+                 </>}
+                 {d.today_tasks.length > 0 && <>
+                   {d.today_sessions.length > 0 && <h3 className="border-y bg-muted/40 px-4 py-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Due today</h3>}
+@@ -84,8 +84,8 @@ function DashboardContent({ d }: { d: Dashboard }) {
+             <CardHeader title="Weekly activity" action={<span className="text-xs text-muted-foreground">{formatMinutes(d.study_minutes_this_week)} studied</span>} />
+             <div className="px-3 pb-3 pt-2">
+               {d.study_minutes_this_week === 0 ? (
+-                <EmptyState icon={<CalendarClock />} title="No study time yet" description="Complete a study session to see your week."
+-                  action={<Button variant="outline" size="sm" onClick={() => newSession()}>Plan a session</Button>} className="py-6" />
++                <EmptyState icon={<CalendarClock />} title="No study time yet" description="Finish a focus session to see your week."
++                  action={<StartFocusButton variant="outline" size="sm" />} className="py-6" />
+               ) : (
+                 <DayBars data={d.week} field="study_minutes" formatValue={formatMinutes} height={170} />
+               )}
+@@ -123,7 +123,7 @@ export default function DashboardPage() {
+   const me = useMe().data!;
+   const today = useToday();
+   const query = useDashboard(today);
+-  const { newTask, newSession, newSubject } = useDialogs();
++  const { newTask, newSubject } = useDialogs();
+   const { active, openQuickStart } = useFocus();
+   const first = me.display_name.split(" ")[0];
+ 
+@@ -135,7 +135,6 @@ export default function DashboardPage() {
+         actions={<>
+           <Button onClick={() => openQuickStart()}><Timer />{active ? "Open timer" : "Start focus"}</Button>
+           <Button variant="outline" onClick={() => newTask()}><Plus />New task</Button>
+-          <Button variant="outline" onClick={() => newSession()}><CalendarClock />Plan session</Button>
+           <Button variant="outline" onClick={newSubject}><BookOpen />New subject</Button>
+         </>}
+       />
+diff --git a/frontend/src/pages/planner.tsx b/frontend/src/pages/focus.tsx
+similarity index 63%
+rename from frontend/src/pages/planner.tsx
+rename to frontend/src/pages/focus.tsx
+index 031e54a..54344ce 100644
+--- a/frontend/src/pages/planner.tsx
++++ b/frontend/src/pages/focus.tsx
+@@ -1,10 +1,10 @@
+ import { addDays, addWeeks, format } from "date-fns";
+-import { CalendarClock, Check, ChevronLeft, ChevronRight, Plus } from "lucide-react";
++import { ChevronLeft, ChevronRight, Timer } from "lucide-react";
+ import * as React from "react";
+ import { QueryState } from "@/components/async";
+ import { PageHeader } from "@/components/app-shell";
+ import { SubjectChip } from "@/components/chips";
+-import { FocusStartButton } from "@/components/focus";
++import { StartFocusButton } from "@/components/focus";
+ import { useDialogs } from "@/components/forms";
+ import { SessionCard } from "@/components/session-card";
+ import { TaskList } from "@/components/task-list";
+@@ -13,44 +13,26 @@ import { Card, CardHeader, EmptyState, ProgressBar, Skeleton } from "@/component
+ import { Segmented } from "@/components/ui/form";
+ import { formatMinutes, formatTime, parseDay, toISO, weekDays } from "@/lib/dates";
+ import { useMe, useSessions, useTasks, useToday } from "@/lib/hooks";
+-import { useSessionActions } from "@/lib/session-actions";
+ import type { StudySession } from "@/lib/types";
+ import { cn } from "@/lib/utils";
+ 
+-const minutesOf = (s: StudySession) => (s.status === "completed" ? (s.actual_minutes ?? s.duration_minutes) : s.duration_minutes);
+-
+-function WeekSession({ session, today }: { session: StudySession; today: string }) {
++function WeekEntry({ session }: { session: StudySession }) {
+   const { editSession } = useDialogs();
+-  const { toggle } = useSessionActions();
+-  const done = session.status === "completed";
+-  const missed = !done && session.session_date < today;
+   return (
+-    <div className={cn("rounded-lg border bg-card p-2.5 text-xs", done && "bg-muted/50", missed && "border-destructive/40")}>
+-      <div className="flex items-center justify-between gap-1.5">
+-        <span className="font-medium tabular-nums">{formatTime(session.start_time)}</span>
+-        <span className="flex items-center gap-1">
+-          <FocusStartButton session={session} iconOnly />
+-          <button type="button" role="checkbox" aria-checked={done} aria-label={done ? "Mark as planned" : "Mark as completed"} onClick={() => toggle(session)}
+-            className={cn("flex size-4 shrink-0 items-center justify-center rounded border-[1.5px]", done ? "border-success bg-success text-white" : "border-input hover:border-success")}>
+-            {done && <Check className="size-3" strokeWidth={3} aria-hidden />}
+-          </button>
+-        </span>
+-      </div>
+-      <button type="button" onClick={() => editSession(session)} className="mt-1 block w-full text-left">
+-        <span className={cn("line-clamp-2 text-[13px] leading-snug", done && "text-muted-foreground line-through")}>{session.objective || session.subject?.name || "Study session"}</span>
+-      </button>
+-      <div className="mt-1.5 flex items-center justify-between gap-2 text-muted-foreground">
++    <button type="button" onClick={() => editSession(session)} className="block w-full rounded-lg border bg-card p-2.5 text-left text-xs hover:bg-muted/50">
++      <span className="font-medium tabular-nums">{formatTime(session.start_time)}</span>
++      <span className="mt-1 line-clamp-2 block text-[13px] leading-snug">{session.objective || session.subject?.name || "Focus session"}</span>
++      <span className="mt-1.5 flex items-center justify-between gap-2 text-muted-foreground">
+         <SubjectChip subject={session.subject} className="min-w-0" />
+-        <span className="shrink-0">{formatMinutes(minutesOf(session))}</span>
+-      </div>
+-    </div>
++        <span className="shrink-0">{formatMinutes(session.actual_minutes)}</span>
++      </span>
++    </button>
+   );
+ }
+ 
+-export default function PlannerPage() {
++export default function FocusPage() {
+   const me = useMe().data!;
+   const today = useToday();
+-  const { newSession } = useDialogs();
+   const [view, setView] = React.useState<"day" | "week">("week");
+   const [anchor, setAnchor] = React.useState(today);
+   const weekStart = me.settings.week_starts_on;
+@@ -67,8 +49,8 @@ export default function PlannerPage() {
+ 
+   return (
+     <>
+-      <PageHeader title="Study planner" description="Plan your study time and track what you finish."
+-        actions={<Button onClick={() => newSession({ session_date: anchor })}><Plus />Plan session</Button>} />
++      <PageHeader title="Focus" description="Time your study sessions and see what you have logged."
++        actions={<StartFocusButton />} />
+ 
+       <div className="mb-4 flex flex-wrap items-center gap-2">
+         <Button variant="outline" size="icon" aria-label={view === "day" ? "Previous day" : "Previous week"} onClick={() => step(-1)}><ChevronLeft /></Button>
+@@ -80,13 +62,12 @@ export default function PlannerPage() {
+ 
+       <QueryState query={sessions} loading={<Skeleton className="h-80" />}>
+         {(list) => {
+-          const planned = list.reduce((sum, s) => sum + s.duration_minutes, 0);
+-          const done = list.filter((s) => s.status === "completed").reduce((sum, s) => sum + minutesOf(s), 0);
++          const done = list.reduce((sum, s) => sum + s.actual_minutes, 0);
+           const goal = me.settings.daily_goal_minutes * (view === "day" ? 1 : 7);
+           const summary = (
+             <Card className="mb-4 p-4">
+               <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-[13px]">
+-                <span><span className="font-semibold tabular-nums">{formatMinutes(done)}</span> <span className="text-muted-foreground">completed of {formatMinutes(planned)} planned</span></span>
++                <span><span className="font-semibold tabular-nums">{formatMinutes(done)}</span> <span className="text-muted-foreground">focused</span></span>
+                 <span className="text-muted-foreground">{view === "day" ? "Daily" : "Weekly"} goal {formatMinutes(goal)}</span>
+               </div>
+               <ProgressBar className="mt-2.5" value={done / goal} label="Study goal progress" />
+@@ -100,24 +81,23 @@ export default function PlannerPage() {
+                 <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-7">
+                   {days.map((iso) => {
+                     const items = list.filter((s) => s.session_date === iso);
+-                    const total = items.reduce((sum, s) => sum + s.duration_minutes, 0);
++                    const total = items.reduce((sum, s) => sum + s.actual_minutes, 0);
+                     const isToday = iso === today;
+                     return (
+                       <div key={iso} className={cn("flex min-h-40 flex-col rounded-xl border bg-card/50 p-2", isToday && "border-primary/50 bg-primary-soft/40")}>
+-                        <div className="mb-2 flex items-center justify-between px-1">
++                        <div className="mb-2 px-1">
+                           <button type="button" className="text-left" onClick={() => { setAnchor(iso); setView("day"); }} aria-label={`Open ${format(parseDay(iso), "EEEE, MMMM d")}`}>
+                             <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{format(parseDay(iso), "EEE")}</div>
+                             <div className={cn("text-lg font-semibold leading-tight", isToday && "text-primary")}>{format(parseDay(iso), "d")}</div>
+                           </button>
+-                          <Button variant="ghost" size="icon-sm" aria-label={`Plan session on ${iso}`} onClick={() => newSession({ session_date: iso })}><Plus /></Button>
+                         </div>
+-                        <div className="flex-1 space-y-2">{items.map((s) => <WeekSession key={s.id} session={s} today={today} />)}</div>
+-                        {total > 0 && <div className="mt-2 px-1 text-xs text-muted-foreground">{formatMinutes(total)} planned</div>}
++                        <div className="flex-1 space-y-2">{items.map((s) => <WeekEntry key={s.id} session={s} />)}</div>
++                        {total > 0 && <div className="mt-2 px-1 text-xs text-muted-foreground">{formatMinutes(total)} focused</div>}
+                       </div>
+                     );
+                   })}
+                 </div>
+-                {list.length === 0 && <p className="mt-4 text-center text-[13px] text-muted-foreground">No sessions this week. Use the + on any day to plan one.</p>}
++                {list.length === 0 && <p className="mt-4 text-center text-[13px] text-muted-foreground">No focus sessions this week. Start the timer to log your first one.</p>}
+               </>
+             );
+           }
+@@ -127,11 +107,11 @@ export default function PlannerPage() {
+               {summary}
+               <div className="grid gap-4 lg:grid-cols-5">
+                 <Card className="overflow-hidden lg:col-span-3">
+-                  <CardHeader title="Study sessions" className="pb-3" />
++                  <CardHeader title="Focus sessions" className="pb-3" />
+                   {list.length === 0 ? (
+-                    <EmptyState icon={<CalendarClock />} title="No sessions planned" description="Block out time to study this day."
+-                      action={<Button onClick={() => newSession({ session_date: anchor })}><Plus />Plan session</Button>} />
+-                  ) : <div className="border-t">{list.map((s) => <SessionCard key={s.id} session={s} today={today} />)}</div>}
++                    <EmptyState icon={<Timer />} title="No focus sessions" description={anchor === today ? "Start the timer to log time as you study." : "Nothing was logged on this day."}
++                      action={anchor === today ? <StartFocusButton /> : undefined} />
++                  ) : <div className="border-t">{list.map((s) => <SessionCard key={s.id} session={s} />)}</div>}
+                 </Card>
+                 <Card className="h-fit overflow-hidden lg:col-span-2">
+                   <CardHeader title="Tasks due this day" className="pb-3" />
+diff --git a/frontend/src/pages/landing.tsx b/frontend/src/pages/landing.tsx
+index b79a1c4..1d3f628 100644
+--- a/frontend/src/pages/landing.tsx
++++ b/frontend/src/pages/landing.tsx
+@@ -1,4 +1,4 @@
+-import { BarChart3, BookOpen, CalendarClock, CalendarDays, ListChecks, Menu, Target, X } from "lucide-react";
++import { BarChart3, BookOpen, CalendarDays, ListChecks, Menu, Target, Timer, X } from "lucide-react";
+ import { useEffect, useRef, useState, type ReactNode } from "react";
+ import { Link } from "react-router-dom";
+ import dashboardShot from "@/assets/shot-dashboard.webp";
+@@ -12,7 +12,7 @@ const NAV = [["Home", "home"], ["Features", "features"], ["How It Works", "how-i
+ 
+ const FEATURES = [
+   { icon: ListChecks, title: "Task management", text: "Set due dates, priorities and categories, then search and filter your tasks." },
+-  { icon: CalendarClock, title: "Study planning", text: "Plan study sessions and work towards a daily study goal." },
++  { icon: Timer, title: "Focus timer", text: "Time your study sessions and work towards a daily study goal." },
+   { icon: BookOpen, title: "Subject organization", text: "Group tasks and study time by course or topic." },
+   { icon: CalendarDays, title: "Deadline tracking", text: "See what is due, with month and week calendar views." },
+   { icon: BarChart3, title: "Analytics", text: "Review study time, completion rate and progress by subject." },
+@@ -21,7 +21,7 @@ const FEATURES = [
+ 
+ const STEPS = [
+   ["Organize your subjects", "Create a space for each course or topic."],
+-  ["Create and manage study tasks", "Add due dates and priorities, and plan time to study."],
++  ["Create and manage study tasks", "Add due dates and priorities, and time your study with the focus timer."],
+   ["Track deadlines and stay productive", "Check off work and see how you are progressing."],
+ ];
+ 
+@@ -100,7 +100,7 @@ function StudyScene({ className = "" }: { className?: string }) {
+ const TOUR = [
+   { img: dashboardShot, title: "Dashboard", text: "Your day at a glance as soon as you sign in.", points: ["Open and completed task counts", "Study time and day streak", "Weekly activity and subject progress"] },
+   { img: tasksShot, title: "Tasks", text: "Everything you need to get done, in one list.", points: ["Search by task", "Filter by status, subject, priority and category", "Sort by due date"] },
+-  { img: calendarShot, title: "Calendar", text: "Deadlines and study sessions side by side.", points: ["Month and week views", "Upcoming deadlines panel", "Add tasks or plan sessions from the page"] },
++  { img: calendarShot, title: "Calendar", text: "Deadlines and focus sessions side by side.", points: ["Month and week views", "Upcoming deadlines panel", "Add tasks from the page"] },
+   { img: subjectsShot, title: "Subjects", text: "A card for every course or topic.", points: ["Color coding", "Open and done task counts", "Time studied and progress"] },
+   { img: analyticsShot, title: "Analytics", text: "Learn how your study habits are going.", points: ["7, 30 and 90 day ranges", "Completion and on-time rates", "Study time by subject"] },
+ ];
+diff --git a/frontend/src/pages/settings.tsx b/frontend/src/pages/settings.tsx
+index d6cbfba..278bf9b 100644
+--- a/frontend/src/pages/settings.tsx
++++ b/frontend/src/pages/settings.tsx
+@@ -94,10 +94,10 @@ export default function SettingsPage() {
+               <Segmented<WeekStart> label="Week starts on" value={me.settings.week_starts_on} onChange={(v) => void instant({ week_starts_on: v }, "Week start updated")}
+                 options={[{ value: "monday", label: "Monday" }, { value: "sunday", label: "Sunday" }]} />
+             </Field>
+-            <Field label="Daily study goal (hours)" htmlFor="set-goal" error={errors.daily_goal_minutes} hint="Used for progress on the dashboard and planner.">
++            <Field label="Daily study goal (hours)" htmlFor="set-goal" error={errors.daily_goal_minutes} hint="Used for progress on the dashboard and the Focus page.">
+               <Input id="set-goal" type="number" min={0.25} max={24} step={0.25} value={goalHours} onChange={(e) => setGoalHours(e.target.value)} aria-invalid={!!errors.daily_goal_minutes} />
+             </Field>
+-            <Field label="Default session length" htmlFor="set-session" error={errors.default_session_minutes}>
++            <Field label="Default focus length" htmlFor="set-session" error={errors.default_session_minutes}>
+               <Select id="set-session" value={sessionMinutes} onChange={(e) => setSessionMinutes(e.target.value)}>
+                 {[...new Set([...DURATION_PRESETS, Number(sessionMinutes)])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m} minutes</option>)}
+               </Select>
+diff --git a/frontend/src/pages/subject-detail.tsx b/frontend/src/pages/subject-detail.tsx
+index 95a586c..d507ecb 100644
+--- a/frontend/src/pages/subject-detail.tsx
++++ b/frontend/src/pages/subject-detail.tsx
+@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router-dom";
+ import { QueryState } from "@/components/async";
+ import { PageHeader } from "@/components/app-shell";
+ import { ColorDot } from "@/components/chips";
++import { StartFocusButton } from "@/components/focus";
+ import { useDialogs } from "@/components/forms";
+ import { SessionCard } from "@/components/session-card";
+ import { TaskList } from "@/components/task-list";
+@@ -18,11 +19,11 @@ import { ApiError } from "@/lib/api";
+ export default function SubjectDetailPage() {
+   const id = Number(useParams().id);
+   const today = useToday();
+-  const { newTask, newSession, editSubject } = useDialogs();
++  const { newTask, editSubject } = useDialogs();
+   const [show, setShow] = React.useState<"open" | "all">("open");
+   const subject = useSubject(id);
+   const tasks = useTasks({ subject_id: String(id), status: show, sort: "due_date", today }, Number.isInteger(id));
+-  const sessions = useSessions({ subject_id: String(id), status: "planned", date_from: today }, Number.isInteger(id));
++  const sessions = useSessions({ subject_id: String(id) }, Number.isInteger(id));
+ 
+   if (subject.isError && subject.error instanceof ApiError && subject.error.status === 404) {
+     return (
+@@ -42,13 +43,13 @@ export default function SubjectDetailPage() {
+             actions={<>
+               <Button variant="outline" onClick={() => editSubject(s)}><Pencil />Edit</Button>
+               <Button onClick={() => newTask({ subject_id: s.id })}><Plus />Add task</Button>
+-              <Button variant="outline" onClick={() => newSession({ subject_id: s.id })}>Plan session</Button>
++              <StartFocusButton subjectId={s.id} variant="outline" />
+             </>}
+           />
+           <div className="mb-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
+             <StatCard label="Open tasks" value={s.stats.open_tasks} />
+             <StatCard label="Completed" value={s.stats.completed_tasks} tone="success" />
+-            <StatCard label="Study time" value={formatMinutes(s.stats.study_minutes)} hint={`${s.stats.sessions_completed} sessions done`} />
++            <StatCard label="Study time" value={formatMinutes(s.stats.study_minutes)} hint={`${s.stats.sessions_completed} focus ${s.stats.sessions_completed === 1 ? "session" : "sessions"}`} />
+             <StatCard label="Progress" value={`${Math.round(s.stats.progress * 100)}%`}
+               hint={<ProgressBar className="mt-2" value={s.stats.progress} color={colorHex(s.color)} label="Task progress" />} />
+           </div>
+@@ -66,13 +67,13 @@ export default function SubjectDetailPage() {
+               </div>
+             </Card>
+             <Card className="h-fit overflow-hidden">
+-              <CardHeader title="Upcoming sessions" className="pb-3" />
++              <CardHeader title="Recent focus sessions" className="pb-3" />
+               <div className="border-t">
+                 <QueryState query={sessions} loading={<Skeleton className="m-4 h-16" />}>
+                   {(list) => list.length === 0 ? (
+-                    <EmptyState icon={<ListChecks />} title="Nothing planned" description="Plan a study session for this subject."
+-                      action={<Button variant="outline" size="sm" onClick={() => newSession({ subject_id: s.id })}>Plan session</Button>} className="py-6" />
+-                  ) : list.slice(0, 6).map((x) => <SessionCard key={x.id} session={x} today={today} showDate />)}
++                    <EmptyState icon={<ListChecks />} title="No focus sessions yet" description="Start a timer for this subject."
++                      action={<StartFocusButton subjectId={s.id} variant="outline" size="sm" />} className="py-6" />
++                  ) : [...list].reverse().slice(0, 6).map((x) => <SessionCard key={x.id} session={x} showDate />)}
+                 </QueryState>
+               </div>
+             </Card>

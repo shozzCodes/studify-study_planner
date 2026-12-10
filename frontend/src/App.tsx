@@ -14,8 +14,8 @@ import AnalyticsPage from "@/pages/analytics";
 import AuthPage from "@/pages/auth";
 import CalendarPage from "@/pages/calendar";
 import DashboardPage from "@/pages/dashboard";
+import FocusPage from "@/pages/focus";
 import LandingPage from "@/pages/landing";
-import PlannerPage from "@/pages/planner";
 import SettingsPage from "@/pages/settings";
 import SubjectDetailPage from "@/pages/subject-detail";
 import SubjectsPage from "@/pages/subjects";
@@ -70,7 +70,8 @@ function Gate() {
             <Route element={<AppShell />}>
               <Route index element={<DashboardPage />} />
               <Route path="tasks" element={<TasksPage />} />
-              <Route path="planner" element={<PlannerPage />} />
+              <Route path="focus" element={<FocusPage />} />
+              <Route path="planner" element={<Navigate to="/focus" replace />} />
               <Route path="calendar" element={<CalendarPage />} />
               <Route path="subjects" element={<SubjectsPage />} />
               <Route path="subjects/:id" element={<SubjectDetailPage />} />

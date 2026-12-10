@@ -26,7 +26,7 @@ function Content({ a }: { a: Analytics }) {
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard label="Tasks completed" value={s.tasks_completed} icon={<CheckCircle2 />} hint={`Last ${days} days`} />
         <StatCard label="Study time" value={formatMinutes(s.study_minutes)} icon={<Clock />}
-          hint={s.sessions_planned > 0 ? `${s.sessions_completed} of ${plural(s.sessions_planned, "session")} done` : "No sessions planned"} />
+          hint={s.sessions_completed > 0 ? plural(s.sessions_completed, "focus session") : "No focus sessions"} />
         <StatCard label="Completion rate" value={percent(s.completion_rate)} icon={<Percent />}
           hint={s.tasks_due > 0 ? `${s.tasks_due_completed} of ${plural(s.tasks_due, "task")} due` : "No tasks were due"} />
         <StatCard label="Finished on time" value={percent(s.on_time_rate)} icon={<Timer />} hint="Completed by the due date" />
@@ -37,7 +37,7 @@ function Content({ a }: { a: Analytics }) {
           <CardHeader title="Study time per day" action={<span className="text-xs text-muted-foreground">{formatMinutes(s.study_minutes)} total</span>} />
           <div className="px-3 pb-3 pt-2">
             {s.study_minutes === 0
-              ? <EmptyState icon={<Clock />} title="No completed sessions in this period" description="Mark study sessions as done to see them here." className="py-10" />
+              ? <EmptyState icon={<Clock />} title="No focus sessions in this period" description="Finish a focus timer to see it here." className="py-10" />
               : <DayBars data={a.daily} field="study_minutes" formatValue={formatMinutes} />}
           </div>
         </Card>
@@ -52,7 +52,7 @@ function Content({ a }: { a: Analytics }) {
         <Card>
           <CardHeader title="Study time by subject" />
           {study.length === 0 ? (
-            <EmptyState icon={<BarChart3 />} title="Nothing to compare yet" description="Complete sessions that belong to a subject." className="py-10" />
+            <EmptyState icon={<BarChart3 />} title="Nothing to compare yet" description="Log focus sessions for a subject." className="py-10" />
           ) : (
             <div className="flex flex-col items-center gap-4 p-5 sm:flex-row">
               <SubjectDonut data={study.map((x) => ({ name: x.name, color: x.color, value: x.study_minutes }))} />

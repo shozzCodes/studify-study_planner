@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from backend.repos import sessions, subjects, tasks
 from backend.repos.common import shift
 
-MINUTES = "COALESCE(actual_minutes, duration_minutes)"
+MINUTES = "actual_minutes"
 
 
 def streak(conn, user_id, today):
@@ -17,7 +17,7 @@ def streak(conn, user_id, today):
     rows = conn.execute(
         "SELECT completed_on AS d FROM tasks WHERE user_id = %s AND deleted_at IS NULL "
         "AND completed_on IS NOT NULL UNION "
-        "SELECT session_date FROM study_sessions WHERE user_id = %s AND status = 'completed'",
+        "SELECT session_date FROM study_sessions WHERE user_id = %s",
         (user_id, user_id))
     active = {r["d"] for r in rows}
     day = today if today in active else shift(today, -1)
@@ -32,7 +32,7 @@ def daily_series(conn, user_id, start, end):
     """One entry per day from start to end: completed study minutes and completed tasks."""
     minutes = {r["d"]: r["m"] for r in conn.execute(
         f"SELECT session_date AS d, SUM({MINUTES}) AS m FROM study_sessions "
-        "WHERE user_id = %s AND status = 'completed' AND session_date BETWEEN %s AND %s "
+        "WHERE user_id = %s AND session_date BETWEEN %s AND %s "
         "GROUP BY session_date", (user_id, start, end))}
     done = {r["d"]: r["n"] for r in conn.execute(
         "SELECT completed_on AS d, COUNT(*) AS n FROM tasks WHERE user_id = %s "
@@ -94,15 +94,15 @@ def analytics(conn, user, days, today):
         "COUNT(*) FILTER (WHERE due_date IS NOT NULL) AS with_due FROM tasks "
         "WHERE user_id = %s AND deleted_at IS NULL AND completed_on BETWEEN %s AND %s",
         (uid, start, today)).fetchone()
-    planned = conn.execute(
-        "SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE status = 'completed') AS done "
-        "FROM study_sessions WHERE user_id = %s AND session_date BETWEEN %s AND %s",
+    focus = conn.execute(
+        "SELECT COUNT(*) AS n FROM study_sessions "
+        "WHERE user_id = %s AND session_date BETWEEN %s AND %s",
         (uid, start, today)).fetchone()
 
     # Per-subject figures come from two grouped queries, however many subjects there are.
     study_by_subject = {r["subject_id"]: r["m"] for r in conn.execute(
         f"SELECT subject_id, SUM({MINUTES}) AS m FROM study_sessions WHERE user_id = %s "
-        "AND status = 'completed' AND session_date BETWEEN %s AND %s GROUP BY subject_id",
+        "AND session_date BETWEEN %s AND %s GROUP BY subject_id",
         (uid, start, today))}
     done_by_subject = {r["subject_id"]: r["n"] for r in conn.execute(
         "SELECT subject_id, COUNT(*) AS n FROM tasks WHERE user_id = %s AND deleted_at IS NULL "
@@ -131,7 +131,7 @@ def analytics(conn, user, days, today):
             "on_time_rate": (round(finished["on_time"] / finished["with_due"], 4)
                              if finished["with_due"] else None),
             "study_minutes": sum(d["study_minutes"] for d in daily),
-            "sessions_planned": planned["n"], "sessions_completed": planned["done"],
+            "sessions_completed": focus["n"],
             "streak": streak(conn, uid, today),
         },
         "daily": daily,

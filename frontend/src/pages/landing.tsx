@@ -1,4 +1,4 @@
-import { BarChart3, BookOpen, CalendarClock, CalendarDays, ListChecks, Menu, Target, X } from "lucide-react";
+import { BarChart3, BookOpen, CalendarDays, ListChecks, Menu, Target, Timer, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import dashboardShot from "@/assets/shot-dashboard.webp";
@@ -12,7 +12,7 @@ const NAV = [["Home", "home"], ["Features", "features"], ["How It Works", "how-i
 
 const FEATURES = [
   { icon: ListChecks, title: "Task management", text: "Set due dates, priorities and categories, then search and filter your tasks." },
-  { icon: CalendarClock, title: "Study planning", text: "Plan study sessions and work towards a daily study goal." },
+  { icon: Timer, title: "Focus timer", text: "Time your study sessions and work towards a daily study goal." },
   { icon: BookOpen, title: "Subject organization", text: "Group tasks and study time by course or topic." },
   { icon: CalendarDays, title: "Deadline tracking", text: "See what is due, with month and week calendar views." },
   { icon: BarChart3, title: "Analytics", text: "Review study time, completion rate and progress by subject." },
@@ -21,7 +21,7 @@ const FEATURES = [
 
 const STEPS = [
   ["Organize your subjects", "Create a space for each course or topic."],
-  ["Create and manage study tasks", "Add due dates and priorities, and plan time to study."],
+  ["Create and manage study tasks", "Add due dates and priorities, and time your study with the focus timer."],
   ["Track deadlines and stay productive", "Check off work and see how you are progressing."],
 ];
 
@@ -100,7 +100,7 @@ function StudyScene({ className = "" }: { className?: string }) {
 const TOUR = [
   { img: dashboardShot, title: "Dashboard", text: "Your day at a glance as soon as you sign in.", points: ["Open and completed task counts", "Study time and day streak", "Weekly activity and subject progress"] },
   { img: tasksShot, title: "Tasks", text: "Everything you need to get done, in one list.", points: ["Search by task", "Filter by status, subject, priority and category", "Sort by due date"] },
-  { img: calendarShot, title: "Calendar", text: "Deadlines and study sessions side by side.", points: ["Month and week views", "Upcoming deadlines panel", "Add tasks or plan sessions from the page"] },
+  { img: calendarShot, title: "Calendar", text: "Deadlines and focus sessions side by side.", points: ["Month and week views", "Upcoming deadlines panel", "Add tasks from the page"] },
   { img: subjectsShot, title: "Subjects", text: "A card for every course or topic.", points: ["Color coding", "Open and done task counts", "Time studied and progress"] },
   { img: analyticsShot, title: "Analytics", text: "Learn how your study habits are going.", points: ["7, 30 and 90 day ranges", "Completion and on-time rates", "Study time by subject"] },
 ];

@@ -14,18 +14,22 @@ export const STORAGE_KEY = "focus-timer";
 
 export interface FocusState {
   userId: number;
-  /** The study session this timer is logging time against. */
-  sessionId: number;
   /**
-   * True when the session was created by "Start focus" (no plan beforehand). Discarding
-   * such a timer also removes the session, so no empty "planned" entry is left behind.
+   * Identifies this run (the epoch ms when it started). The server only learns about a run when
+   * it is finished and logged, so nothing exists there while the timer is running.
    */
-  ephemeral: boolean;
+  runId: number;
+  /** What the timer shows: the objective, or the subject name, or a default. */
   label: string;
+  /** What the user typed for "What will you work on?" (may be empty). Saved with the session. */
+  objective: string;
+  subjectId: number | null;
   subject: { name: string; color: string } | null;
   targetMinutes: number;
   /** The user's local date when the timer was started (YYYY-MM-DD). */
   startedDay: string;
+  /** The user's local time when the timer was started (HH:MM). */
+  startedTime: string;
   /** Time banked from earlier runs, before the current one (ms). */
   bankedMs: number;
   /** Epoch ms when the current run began, or null while paused. */
@@ -35,10 +39,10 @@ export interface FocusState {
 export type FocusStatus = "running" | "paused";
 
 export function begin(
-  init: Omit<FocusState, "bankedMs" | "runningSince">,
+  init: Omit<FocusState, "runId" | "bankedMs" | "runningSince">,
   now: number,
 ): FocusState {
-  return { ...init, bankedMs: 0, runningSince: now };
+  return { ...init, runId: now, bankedMs: 0, runningSince: now };
 }
 
 export const statusOf = (s: FocusState): FocusStatus => (s.runningSince === null ? "paused" : "running");
@@ -120,9 +124,13 @@ export function parseStored(raw: string | null, userId: number): FocusState | nu
     (typeof subject === "object" && subject !== null &&
       typeof (subject as Record<string, unknown>).name === "string" &&
       typeof (subject as Record<string, unknown>).color === "string");
+  // A timer saved before the Focus Timer replaced session planning has no `runId`, so it is
+  // dropped here. Its server-side session no longer exists either.
   if (
-    d.userId !== userId || !isInt(d.sessionId) || typeof d.ephemeral !== "boolean" ||
-    typeof d.label !== "string" || !validSubject ||
+    d.userId !== userId || !isInt(d.runId) ||
+    typeof d.label !== "string" || typeof d.objective !== "string" ||
+    !(d.subjectId === null || isInt(d.subjectId)) || !validSubject ||
+    typeof d.startedTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.startedTime) ||
     !isInt(d.targetMinutes) || d.targetMinutes < MIN_LOG_MINUTES || d.targetMinutes > MAX_LOG_MINUTES ||
     typeof d.startedDay !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d.startedDay) ||
     !isFiniteNumber(d.bankedMs) || d.bankedMs < 0 ||

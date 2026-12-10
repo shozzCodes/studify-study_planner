@@ -5,11 +5,11 @@ import { Button } from "@/components/ui/button";
 import { useConfirm, Modal } from "@/components/ui/dialog";
 import { Field, Input, Segmented, Select, Textarea } from "@/components/ui/form";
 import { ColorDot } from "@/components/chips";
-import { CATEGORIES, COLORS, DURATION_PRESETS, PRIORITIES } from "@/lib/constants";
-import { addDaysISO, todayISO } from "@/lib/dates";
+import { CATEGORIES, COLORS, PRIORITIES } from "@/lib/constants";
+import { addDaysISO, formatTime, todayISO } from "@/lib/dates";
 import { ApiError } from "@/lib/api";
 import {
-  useCreateSession, useCreateSubject, useCreateTask, useDeleteSession, useDeleteSubject, useMe,
+  useCreateSubject, useCreateTask, useDeleteSession, useDeleteSubject,
   useSubjects, useUpdateSession, useUpdateSubject, useUpdateTask,
 } from "@/lib/hooks";
 import { errorMessage, useTaskActions } from "@/lib/task-actions";
@@ -138,50 +138,34 @@ function TaskForm({ task, defaults, onClose }: { task?: Task; defaults?: TaskDef
   );
 }
 
-/* ================================================================== session */
+/* ================================================================== focus session */
+// Focus sessions are created by the Focus Timer when it is finished. This dialog only
+// corrects one afterwards (what it was for, how long it really was) or deletes it.
 
-export interface SessionDefaults { subject_id?: number | null; session_date?: string }
-
-function defaultStart(date: string) {
-  if (date !== todayISO()) return "09:00";
-  const hour = Math.min(new Date().getHours() + 1, 23);
-  return `${String(hour).padStart(2, "0")}:00`;
-}
-
-function SessionForm({ session, defaults, onClose }: { session?: StudySession; defaults?: SessionDefaults; onClose: () => void }) {
-  const me = useMe();
+function SessionForm({ session, onClose }: { session: StudySession; onClose: () => void }) {
   const subjects = useSubjects();
-  const create = useCreateSession();
   const update = useUpdateSession();
   const remove = useDeleteSession();
   const confirm = useConfirm();
   const { errors, busy, submit } = useSubmit(onClose);
 
-  const initialDate = session?.session_date ?? defaults?.session_date ?? todayISO();
-  const [subjectId, setSubjectId] = React.useState(String(session?.subject_id ?? defaults?.subject_id ?? ""));
-  const [objective, setObjective] = React.useState(session?.objective ?? "");
-  const [date, setDate] = React.useState(initialDate);
-  const [start, setStart] = React.useState(session?.start_time ?? defaultStart(initialDate));
-  const [duration, setDuration] = React.useState(String(session?.duration_minutes ?? me.data?.settings.default_session_minutes ?? 45));
-  const [actual, setActual] = React.useState(String(session?.actual_minutes ?? ""));
+  const [subjectId, setSubjectId] = React.useState(String(session.subject_id ?? ""));
+  const [objective, setObjective] = React.useState(session.objective);
+  const [actual, setActual] = React.useState(String(session.actual_minutes));
 
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
-    const payload = {
-      subject_id: subjectId ? Number(subjectId) : null,
-      objective, session_date: date, start_time: start,
-      duration_minutes: Number(duration),
-    };
-    const extra = session?.status === "completed" && actual ? { actual_minutes: Number(actual) } : {};
     void submit(
-      () => (session ? update.mutateAsync({ id: session.id, ...payload, ...extra }) : create.mutateAsync(payload)),
-      session ? "Session updated" : "Session planned",
+      () => update.mutateAsync({
+        id: session.id, subject_id: subjectId ? Number(subjectId) : null,
+        objective, actual_minutes: Number(actual),
+      }),
+      "Session updated",
     );
   }
 
   async function onDelete() {
-    if (!session) return;
-    const ok = await confirm({ title: "Delete this session?", description: "This cannot be undone.", confirmLabel: "Delete", destructive: true });
+    const ok = await confirm({ title: "Delete this focus session?", description: "Its time will no longer count towards your totals. This cannot be undone.", confirmLabel: "Delete", destructive: true });
     if (!ok) return;
     try {
       await remove.mutateAsync(session.id);
@@ -195,40 +179,23 @@ function SessionForm({ session, defaults, onClose }: { session?: StudySession; d
   return (
     <form onSubmit={onSubmit} noValidate>
       <div className="space-y-4">
+        <p className="text-[13px] text-muted-foreground">
+          Started {session.session_date} at {formatTime(session.start_time)}
+        </p>
+        <Field label="What you worked on" htmlFor="session-objective" error={errors.objective}>
+          <Input id="session-objective" value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="e.g. Chapter 4 practice problems" maxLength={300} autoFocus />
+        </Field>
         <Field label="Subject" htmlFor="session-subject" error={errors.subject_id}>
-          <Select id="session-subject" value={subjectId} onChange={(e) => setSubjectId(e.target.value)} autoFocus>
+          <Select id="session-subject" value={subjectId} onChange={(e) => setSubjectId(e.target.value)}>
             <option value="">No subject</option>
             {subjects.data?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </Select>
         </Field>
-        <Field label="Objective" htmlFor="session-objective" error={errors.objective} hint="What do you want to get done?">
-          <Input id="session-objective" value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="e.g. Finish chapter 4 exercises" maxLength={300} />
+        <Field label="Time studied (minutes)" htmlFor="session-actual" error={errors.actual_minutes}>
+          <Input id="session-actual" type="number" min={5} max={480} value={actual} onChange={(e) => setActual(e.target.value)} aria-invalid={!!errors.actual_minutes} />
         </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Date" htmlFor="session-date" error={errors.session_date}>
-            <Input id="session-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-invalid={!!errors.session_date} />
-          </Field>
-          <Field label="Start time" htmlFor="session-start" error={errors.start_time}>
-            <Input id="session-start" type="time" value={start} onChange={(e) => setStart(e.target.value)} aria-invalid={!!errors.start_time} />
-          </Field>
-        </div>
-        <Field label="Duration (minutes)" htmlFor="session-duration" error={errors.duration_minutes}>
-          <Input id="session-duration" type="number" min={5} max={480} step={5} value={duration} onChange={(e) => setDuration(e.target.value)} aria-invalid={!!errors.duration_minutes} />
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {DURATION_PRESETS.map((minutes) => (
-              <Button key={minutes} size="sm" variant={Number(duration) === minutes ? "default" : "secondary"} onClick={() => setDuration(String(minutes))}>
-                {minutes}m
-              </Button>
-            ))}
-          </div>
-        </Field>
-        {session?.status === "completed" && (
-          <Field label="Time actually studied (minutes)" htmlFor="session-actual" error={errors.actual_minutes}>
-            <Input id="session-actual" type="number" min={5} max={480} value={actual} onChange={(e) => setActual(e.target.value)} />
-          </Field>
-        )}
       </div>
-      <Footer busy={busy} label={session ? "Save changes" : "Plan session"} onCancel={onClose} onDelete={session ? onDelete : undefined} />
+      <Footer busy={busy} label="Save changes" onCancel={onClose} onDelete={onDelete} />
     </form>
   );
 }
@@ -256,8 +223,7 @@ function SubjectForm({ subject, onClose }: { subject?: Subject; onClose: () => v
 
   async function onDelete() {
     if (!subject) return;
-    const { total_tasks, sessions_completed, sessions_planned } = subject.stats;
-    const sessions = sessions_completed + sessions_planned;
+    const { total_tasks, sessions_completed: sessions } = subject.stats;
     const ok = await confirm({
       title: `Delete ${subject.name}?`,
       description: total_tasks + sessions > 0
@@ -312,13 +278,12 @@ function SubjectForm({ subject, onClose }: { subject?: Subject; onClose: () => v
 
 type Open =
   | { kind: "task"; task?: Task; defaults?: TaskDefaults }
-  | { kind: "session"; session?: StudySession; defaults?: SessionDefaults }
+  | { kind: "session"; session: StudySession }
   | { kind: "subject"; subject?: Subject };
 
 interface Dialogs {
   newTask: (defaults?: TaskDefaults) => void;
   editTask: (task: Task) => void;
-  newSession: (defaults?: SessionDefaults) => void;
   editSession: (session: StudySession) => void;
   newSubject: () => void;
   editSubject: (subject: Subject) => void;
@@ -338,7 +303,6 @@ export function DialogsProvider({ children }: { children: React.ReactNode }) {
   const api = React.useMemo<Dialogs>(() => ({
     newTask: (defaults) => setOpen({ kind: "task", defaults }),
     editTask: (task) => setOpen({ kind: "task", task }),
-    newSession: (defaults) => setOpen({ kind: "session", defaults }),
     editSession: (session) => setOpen({ kind: "session", session }),
     newSubject: () => setOpen({ kind: "subject" }),
     editSubject: (subject) => setOpen({ kind: "subject", subject }),
@@ -350,8 +314,8 @@ export function DialogsProvider({ children }: { children: React.ReactNode }) {
       <Modal open={open?.kind === "task"} onOpenChange={(o) => !o && close()} title={open?.kind === "task" && open.task ? "Edit task" : "New task"}>
         {open?.kind === "task" && <TaskForm key={open.task?.id ?? "new"} task={open.task} defaults={open.defaults} onClose={close} />}
       </Modal>
-      <Modal open={open?.kind === "session"} onOpenChange={(o) => !o && close()} title={open?.kind === "session" && open.session ? "Edit study session" : "Plan a study session"}>
-        {open?.kind === "session" && <SessionForm key={open.session?.id ?? "new"} session={open.session} defaults={open.defaults} onClose={close} />}
+      <Modal open={open?.kind === "session"} onOpenChange={(o) => !o && close()} title="Edit focus session">
+        {open?.kind === "session" && <SessionForm key={open.session.id} session={open.session} onClose={close} />}
       </Modal>
       <Modal open={open?.kind === "subject"} onOpenChange={(o) => !o && close()} title={open?.kind === "subject" && open.subject ? "Edit subject" : "New subject"}>
         {open?.kind === "subject" && <SubjectForm key={open.subject?.id ?? "new"} subject={open.subject} onClose={close} />}

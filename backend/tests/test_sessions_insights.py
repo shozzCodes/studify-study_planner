@@ -11,20 +11,24 @@ from backend.tests.base import PASSWORD, ApiTestCase, day
 
 
 class TestSessions(ApiTestCase):
-    def test_create_and_defaults(self):
+    def test_create_records_a_finished_focus_run(self):
         subject = self.subject()
-        session = self.session(subject_id=subject["id"], objective="Chapter 4",
-                               start_time="14:30", duration_minutes=90)
-        self.assertEqual((session["status"], session["actual_minutes"]), ("planned", None))
+        session = self.session(subject_id=subject["id"], objective="Chapter 4", start_time="14:30",
+                               duration_minutes=90, actual_minutes=75)
         self.assertEqual((session["subject"]["name"], session["start_time"],
-                          session["duration_minutes"]), ("Math", "14:30", 90))
+                          session["duration_minutes"], session["actual_minutes"]),
+                         ("Math", "14:30", 90, 75))
+        self.assertNotIn("status", session)
 
     def test_validation(self):
-        base = {"session_date": day(), "start_time": "09:00", "duration_minutes": 45}
+        base = {"session_date": day(), "start_time": "09:00", "duration_minutes": 45,
+                "actual_minutes": 40}
         cases = [({"start_time": "25:00"}, "start_time"), ({"start_time": "9:00"}, "start_time"),
                  ({"session_date": "soon"}, "session_date"), ({"duration_minutes": 4}, "duration_minutes"),
                  ({"duration_minutes": 481}, "duration_minutes"),
                  ({"duration_minutes": "45"}, "duration_minutes"),
+                 ({"actual_minutes": 4}, "actual_minutes"), ({"actual_minutes": 481}, "actual_minutes"),
+                 ({"actual_minutes": None}, "actual_minutes"),
                  ({"objective": "x" * 301}, "objective"), ({"subject_id": 999}, "subject_id"),
                  ({"status": "completed"}, "status")]
         for override, field in cases:
@@ -36,41 +40,47 @@ class TestSessions(ApiTestCase):
             self.assertIn(missing, self.fields(self.alice.post("/api/sessions", json=body)))
 
     def test_list_filters_and_order(self):
-        a = self.session(session_date=day(1), start_time="15:00")
-        b = self.session(session_date=day(1), start_time="08:00")
-        c = self.session(session_date=day(3))
+        a = self.session(session_date=day(-1), start_time="15:00")
+        b = self.session(session_date=day(-1), start_time="08:00")
+        c = self.session(session_date=day(-3))
         listing = self.alice.get("/api/sessions").json()
-        self.assertEqual([s["id"] for s in listing], [b["id"], a["id"], c["id"]])
-        window = self.alice.get("/api/sessions", params={"date_from": day(2), "date_to": day(4)})
-        self.assertEqual([s["id"] for s in window.json()], [c["id"]])
-        self.alice.patch(f"/api/sessions/{a['id']}", json={"status": "completed"})
-        done = self.alice.get("/api/sessions", params={"status": "completed"}).json()
-        self.assertEqual([s["id"] for s in done], [a["id"]])
-        self.assertEqual(self.alice.get("/api/sessions", params={"status": "x"}).status_code, 422)
+        self.assertEqual([s["id"] for s in listing], [c["id"], b["id"], a["id"]])
+        window = self.alice.get("/api/sessions", params={"date_from": day(-2), "date_to": day(0)})
+        self.assertEqual([s["id"] for s in window.json()], [b["id"], a["id"]])
+        math = self.subject()
+        d = self.session(subject_id=math["id"])
+        self.assertEqual([s["id"] for s in self.alice.get(
+            "/api/sessions", params={"subject_id": str(math["id"])}).json()], [d["id"]])
+        self.assertEqual(len(self.alice.get("/api/sessions", params={"subject_id": "none"}).json()), 3)
         self.assertEqual(self.alice.get("/api/sessions", params={"date_from": "x"}).status_code, 422)
 
-    def test_complete_records_actual_minutes(self):
-        session = self.session(duration_minutes=60)
-        done = self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"}).json()
-        self.assertEqual((done["status"], done["actual_minutes"]), ("completed", 60))
-        edited = self.alice.patch(f"/api/sessions/{session['id']}", json={"actual_minutes": 50}).json()
-        self.assertEqual((edited["status"], edited["actual_minutes"]), ("completed", 50))
-        reopened = self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "planned"}).json()
-        self.assertEqual((reopened["status"], reopened["actual_minutes"]), ("planned", None))
+    def test_status_filter_no_longer_exists(self):
+        # Unknown query parameters are ignored by FastAPI, so this must still list everything.
+        self.session()
+        response = self.alice.get("/api/sessions", params={"status": "planned"})
+        self.assertEqual((response.status_code, len(response.json())), (200, 1))
 
-    def test_complete_with_a_custom_duration(self):
+    def test_correct_the_logged_time_and_label(self):
         session = self.session(duration_minutes=60)
-        done = self.alice.patch(f"/api/sessions/{session['id']}",
-                                json={"status": "completed", "actual_minutes": 35}).json()
-        self.assertEqual(done["actual_minutes"], 35)
+        math = self.subject()
+        edited = self.alice.patch(f"/api/sessions/{session['id']}",
+                                  json={"actual_minutes": 50, "objective": "Revise",
+                                        "subject_id": math["id"]}).json()
+        self.assertEqual((edited["actual_minutes"], edited["objective"], edited["subject_id"]),
+                         (50, "Revise", math["id"]))
+        cleared = self.alice.patch(f"/api/sessions/{session['id']}", json={"subject_id": None}).json()
+        self.assertIsNone(cleared["subject_id"])
 
-    def test_reschedule(self):
+    def test_a_finished_session_cannot_be_rescheduled_or_reopened(self):
         session = self.session()
-        moved = self.alice.patch(f"/api/sessions/{session['id']}",
-                                 json={"session_date": day(2), "start_time": "18:15",
-                                       "duration_minutes": 30, "objective": "Revise"}).json()
-        self.assertEqual((moved["session_date"], moved["start_time"], moved["duration_minutes"],
-                          moved["objective"]), (day(2), "18:15", 30, "Revise"))
+        url = f"/api/sessions/{session['id']}"
+        for body, field in (({"status": "planned"}, "status"), ({"session_date": day(2)}, "session_date"),
+                            ({"start_time": "10:00"}, "start_time"),
+                            ({"duration_minutes": 30}, "duration_minutes")):
+            with self.subTest(body=body):
+                self.assertIn(field, self.fields(self.alice.patch(url, json=body)))
+        # A logged time cannot be removed (the error is reported for the request as a whole).
+        self.assertEqual(self.alice.patch(url, json={"actual_minutes": None}).status_code, 422)
 
     def test_delete(self):
         session = self.session()
@@ -117,7 +127,7 @@ class TestDashboard(ApiTestCase):
         self.task(title="Far", due_date=day(8))
         self.task(title="No date")
         self.session(session_date=day(), duration_minutes=30)
-        self.session(session_date=day(1))
+        self.session(session_date=day(-1))
         data = self.get()
         self.assertEqual([t["title"] for t in data["today_tasks"]], ["Today open", "Today done"])
         self.assertEqual([t["title"] for t in data["overdue_tasks"]], ["Late"])
@@ -130,13 +140,10 @@ class TestDashboard(ApiTestCase):
             task = self.task()
             self.alice.patch(f"/api/tasks/{task['id']}",
                              json={"completed": True, "completed_on": day(offset)})
-        session = self.session(session_date=day(), duration_minutes=40)
-        self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"})
-        planned = self.session(session_date=day(-1), duration_minutes=90)     # not completed
-        self.assertTrue(planned)
+        self.session(session_date=day(), duration_minutes=40, actual_minutes=35)
         data = self.get()
         self.assertEqual(data["completed_this_week"], 3)
-        self.assertEqual((data["study_minutes_today"], data["study_minutes_this_week"]), (40, 40))
+        self.assertEqual((data["study_minutes_today"], data["study_minutes_this_week"]), (35, 35))
         self.assertEqual(data["streak"], 3)
         self.assertEqual([d["tasks_completed"] for d in data["week"]][-3:], [1, 1, 1])
 
@@ -148,8 +155,7 @@ class TestDashboard(ApiTestCase):
 
     def test_streak_counts_sessions_and_stops_at_a_gap(self):
         for offset in (-5, -4, -2):
-            session = self.session(session_date=day(offset))
-            self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"})
+            self.session(session_date=day(offset))
         self.assertEqual(self.get(today=day(-4))["streak"], 2)
         self.assertEqual(self.get(today=day(-2))["streak"], 1)
 
@@ -184,8 +190,7 @@ class TestAnalytics(ApiTestCase):
                                                            "completed_on": day(offset)})
 
     def finish_session(self, offset, minutes, **fields):
-        session = self.session(session_date=day(offset), duration_minutes=minutes, **fields)
-        self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"})
+        self.session(session_date=day(offset), duration_minutes=minutes, **fields)
 
     def test_empty_account(self):
         data = self.get(7)
@@ -194,7 +199,7 @@ class TestAnalytics(ApiTestCase):
         self.assertEqual(data["summary"], {
             "tasks_completed": 0, "tasks_due": 0, "tasks_due_completed": 0,
             "completion_rate": None, "on_time_rate": None, "study_minutes": 0,
-            "sessions_planned": 0, "sessions_completed": 0, "streak": 0})
+            "sessions_completed": 0, "streak": 0})
         self.assertEqual(data["by_subject"], [])
 
     def test_summary_numbers(self):
@@ -205,14 +210,13 @@ class TestAnalytics(ApiTestCase):
         self.finish_task(-40, due_date=day(-40))        # outside a 30 day range
         self.finish_session(-1, 60)
         self.finish_session(0, 30)
-        self.session(session_date=day(-2))              # planned only
         data = self.get(30)["summary"]
         self.assertEqual((data["tasks_completed"], data["tasks_due"], data["tasks_due_completed"]),
                          (3, 3, 2))
         self.assertEqual(data["completion_rate"], round(2 / 3, 4))
         self.assertEqual(data["on_time_rate"], 0.5)
-        self.assertEqual((data["study_minutes"], data["sessions_planned"],
-                          data["sessions_completed"]), (90, 3, 2))
+        self.assertEqual((data["study_minutes"], data["sessions_completed"]), (90, 2))
+        self.assertNotIn("sessions_planned", data)
 
     def test_range_changes_the_window(self):
         self.finish_session(-10, 60)

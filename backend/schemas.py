@@ -148,23 +148,22 @@ class TaskPatch(Patch):
     completed_on: IsoDate | None = None     # the user's local date; used with completed=true
 
 
-# ----- study sessions -------------------------------------------------------
+# ----- focus sessions -------------------------------------------------------
+# A session is one finished Focus Timer run: when it started, the length the timer was set to,
+# and the minutes actually logged.
 
 class SessionIn(Body):
     subject_id: int | None = None
     objective: text(0, 300) = ""
-    session_date: IsoDate
-    start_time: Clock
-    duration_minutes: SessionMinutes
+    session_date: IsoDate               # the user's local day the timer was started
+    start_time: Clock                   # the user's local time the timer was started
+    duration_minutes: SessionMinutes    # the length the timer was set to
+    actual_minutes: SessionMinutes      # the time actually logged
 
 
 class SessionPatch(Patch):
-    NULLABLE = frozenset({"subject_id", "actual_minutes"})
+    """A finished session can be relabelled or have its logged time corrected."""
+    NULLABLE = frozenset({"subject_id"})
     subject_id: int | None = None
     objective: text(0, 300) | None = None
-    session_date: IsoDate | None = None
-    start_time: Clock | None = None
-    duration_minutes: SessionMinutes | None = None
-    status: Literal["planned", "completed"] | None = None
     actual_minutes: SessionMinutes | None = None
-

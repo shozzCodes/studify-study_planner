@@ -8,7 +8,7 @@ Last updated: 2026-12-09 by Agent-01
 - No code has been changed by Agent-01. Only these coordination files were added.
 
 ## In progress
-- TASK 01: Replace "Plan Session" with "Focus Timer". State: PLANNED, awaiting owner's go. Scoping, impact map, decisions (D-009), assumptions (D-010, D-011), migration 002 design, phased plan, acceptance criteria and risks are all in `coordination/TASK_01_replace_plan_session_with_focus_timer.md`. No code written.
+- TASK 01: Replace "Plan Session" with "Focus Timer". State: IMPLEMENTED in local commits, NOT YET TESTED against the real suites and NOT DEPLOYED. What was built, what was verified in the sandbox, and exactly what still must be run are in `coordination/TASK_01_replace_plan_session_with_focus_timer.md` (sections WHAT WAS BUILT, VERIFICATION, DEPLOY / SAFETY).
 
 ## Open issues (found in review, unverified by running anything)
 1. Stale tests: `test_api.py` (SQLite-era `Settings(database_path=...)`), `test_frontend.py` (imports missing `FRONTEND_DIR`), `test_inspector.py`, and about 15 modules importing legacy layers (SQLite `test_db.py`, `test_task_repository.py`, etc.). `unittest discover` will likely fail or error. Confirm by running.
@@ -24,4 +24,4 @@ Last updated: 2026-12-09 by Agent-01
 No password reset, no sharing, no recurring items, per-process login throttle, no time-zone conversion for session times.
 
 ## Next suggested
-Owner to say "go" for TASK 01, then start at phase P0 (baseline test run). D-008 (legacy cleanup) is still undecided and is NOT part of TASK 01.
+Run the checks listed under VERIFICATION in TASK_01, fix any failures, then deploy in the documented order (Neon backup branch, migrate, backend, frontend). D-008 (legacy cleanup) is still undecided and is NOT part of TASK 01.

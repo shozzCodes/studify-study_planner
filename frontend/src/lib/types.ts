@@ -27,9 +27,10 @@ export interface StudySession {
   objective: string;
   session_date: string;
   start_time: string;
+  /** The length the timer was set to. */
   duration_minutes: number;
-  status: "planned" | "completed";
-  actual_minutes: number | null;
+  /** The time actually logged. */
+  actual_minutes: number;
   created_at: string;
 }
 
@@ -40,7 +41,6 @@ export interface SubjectStats {
   progress: number;
   study_minutes: number;
   sessions_completed: number;
-  sessions_planned: number;
 }
 
 export interface Subject {
@@ -93,7 +93,6 @@ export interface Analytics {
     completion_rate: number | null;
     on_time_rate: number | null;
     study_minutes: number;
-    sessions_planned: number;
     sessions_completed: number;
     streak: number;
   };

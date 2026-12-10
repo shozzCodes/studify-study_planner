@@ -25,7 +25,8 @@ class TestForbiddenCharacters(ApiTestCase):
             ("POST", "/api/subjects", {"name": "Fine", "description": NUL}, "description"),
             ("PATCH", f"/api/subjects/{subject['id']}", {"name": NUL}, "name"),
             ("POST", "/api/sessions", {"session_date": day(), "start_time": "09:00",
-                                       "duration_minutes": 30, "objective": NUL}, "objective"),
+                                       "duration_minutes": 30, "actual_minutes": 30,
+                                       "objective": NUL}, "objective"),
             ("PATCH", f"/api/sessions/{session['id']}", {"objective": NUL}, "objective"),
             ("PATCH", "/api/settings", {"display_name": NUL}, "display_name"),
         ]
@@ -88,7 +89,7 @@ class TestHugeNumbers(ApiTestCase):
         self.assertIn("subject_id", self.fields(raw(
             self.alice, "POST", "/api/sessions", json.dumps({
                 "session_date": day(), "start_time": "09:00", "duration_minutes": 30,
-                "subject_id": self.HUGE}))))
+                "actual_minutes": 30, "subject_id": self.HUGE}))))
 
     def test_huge_filter_values_return_empty_lists(self):
         self.assertEqual(self.alice.get("/api/tasks", params={"subject_id": str(self.HUGE)}).json(), [])

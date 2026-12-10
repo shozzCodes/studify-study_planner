@@ -4,7 +4,7 @@ import { QueryState } from "@/components/async";
 import { PageHeader } from "@/components/app-shell";
 import { LazyDayBars as DayBars } from "@/components/charts-lazy";
 import { ColorDot } from "@/components/chips";
-import { useFocus } from "@/components/focus";
+import { StartFocusButton, useFocus } from "@/components/focus";
 import { useDialogs } from "@/components/forms";
 import { SessionCard } from "@/components/session-card";
 import { TaskList } from "@/components/task-list";
@@ -28,7 +28,7 @@ function DashboardSkeleton() {
 }
 
 function DashboardContent({ d }: { d: Dashboard }) {
-  const { newTask, newSession, newSubject } = useDialogs();
+  const { newTask, newSubject } = useDialogs();
   const goal = d.daily_goal_minutes;
   const overdue = d.totals.overdue_tasks;
   const todayEmpty = d.today_tasks.length === 0 && d.today_sessions.length === 0;
@@ -44,21 +44,21 @@ function DashboardContent({ d }: { d: Dashboard }) {
         <StatCard label="Studied today" value={formatMinutes(d.study_minutes_today)} icon={<Target />}
           hint={<><span>Goal {formatMinutes(goal)}</span><ProgressBar className="mt-2" value={d.study_minutes_today / goal} label="Daily study goal" /></>} />
         <StatCard label="Day streak" value={`${d.streak} ${d.streak === 1 ? "day" : "days"}`} icon={<Flame />}
-          hint={d.streak > 0 ? "Keep it going" : "Finish a task or session"} tone={d.streak > 0 ? "success" : "default"} />
+          hint={d.streak > 0 ? "Keep it going" : "Finish a task or focus session"} tone={d.streak > 0 ? "success" : "default"} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
           <Card>
-            <CardHeader title="Today" action={<Button variant="ghost" size="sm" asChild><Link to="/planner">Open planner</Link></Button>} className="pb-3" />
+            <CardHeader title="Today" action={<Button variant="ghost" size="sm" asChild><Link to="/focus">Open focus</Link></Button>} className="pb-3" />
             {todayEmpty ? (
-              <EmptyState icon={<CheckCircle2 />} title="Nothing scheduled for today" description="Add a task due today or plan a study session."
-                action={<div className="flex gap-2"><Button onClick={() => newTask({ due_date: d.today })}><Plus />Add task</Button><Button variant="outline" onClick={() => newSession({ session_date: d.today })}>Plan session</Button></div>} />
+              <EmptyState icon={<CheckCircle2 />} title="Nothing scheduled for today" description="Add a task due today or start a focus session."
+                action={<div className="flex gap-2"><Button onClick={() => newTask({ due_date: d.today })}><Plus />Add task</Button><StartFocusButton variant="outline" /></div>} />
             ) : (
               <div className="border-t">
                 {d.today_sessions.length > 0 && <>
-                  {d.today_tasks.length > 0 && <h3 className="border-b bg-muted/40 px-4 py-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Study sessions</h3>}
-                  {d.today_sessions.map((s) => <SessionCard key={s.id} session={s} today={d.today} />)}
+                  {d.today_tasks.length > 0 && <h3 className="border-b bg-muted/40 px-4 py-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Focus sessions</h3>}
+                  {d.today_sessions.map((s) => <SessionCard key={s.id} session={s} />)}
                 </>}
                 {d.today_tasks.length > 0 && <>
                   {d.today_sessions.length > 0 && <h3 className="border-y bg-muted/40 px-4 py-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">Due today</h3>}
@@ -84,8 +84,8 @@ function DashboardContent({ d }: { d: Dashboard }) {
             <CardHeader title="Weekly activity" action={<span className="text-xs text-muted-foreground">{formatMinutes(d.study_minutes_this_week)} studied</span>} />
             <div className="px-3 pb-3 pt-2">
               {d.study_minutes_this_week === 0 ? (
-                <EmptyState icon={<CalendarClock />} title="No study time yet" description="Complete a study session to see your week."
-                  action={<Button variant="outline" size="sm" onClick={() => newSession()}>Plan a session</Button>} className="py-6" />
+                <EmptyState icon={<CalendarClock />} title="No study time yet" description="Finish a focus session to see your week."
+                  action={<StartFocusButton variant="outline" size="sm" />} className="py-6" />
               ) : (
                 <DayBars data={d.week} field="study_minutes" formatValue={formatMinutes} height={170} />
               )}
@@ -123,7 +123,7 @@ export default function DashboardPage() {
   const me = useMe().data!;
   const today = useToday();
   const query = useDashboard(today);
-  const { newTask, newSession, newSubject } = useDialogs();
+  const { newTask, newSubject } = useDialogs();
   const { active, openQuickStart } = useFocus();
   const first = me.display_name.split(" ")[0];
 
@@ -135,7 +135,6 @@ export default function DashboardPage() {
         actions={<>
           <Button onClick={() => openQuickStart()}><Timer />{active ? "Open timer" : "Start focus"}</Button>
           <Button variant="outline" onClick={() => newTask()}><Plus />New task</Button>
-          <Button variant="outline" onClick={() => newSession()}><CalendarClock />Plan session</Button>
           <Button variant="outline" onClick={newSubject}><BookOpen />New subject</Button>
         </>}
       />

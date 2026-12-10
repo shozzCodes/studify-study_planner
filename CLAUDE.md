@@ -14,7 +14,7 @@ Multi-user study planner: tasks, study sessions, subjects, calendar, analytics, 
 
 ## LIVE vs LEGACY code (important)
 Live backend: `backend/main.py`, `routers/`, `repos/`, `schemas.py`, `security.py`, `deps.py`, `errors.py`, `db.py`, `config.py`, `migrate.py`, `migrations/`.
-Live frontend: `frontend/src/**`.
+Live frontend: `frontend/src/**` (Focus page: `pages/focus.tsx`, timer: `components/focus.tsx` + `lib/focus.ts`).
 
 Legacy, NOT wired into `main.py`, do not extend: `backend/api/`, `repository/` (SQLite), `services/`, `models/`, `structures/`, `algorithms/`, and `frontend/app.js`, `style.css`, `index.html`-era vanilla UI. Many tests under `backend/tests/` still target this layer and are stale (see CURRENT_STATUS).
 Stray files: `frontend/0001-*.patch`, `frontend/0002-*.patch` are already applied.
@@ -50,10 +50,11 @@ Tests ERASE `TEST_DATABASE_URL`. Never point it at dev/prod. Never print or comm
 - Mutations go through `useWrite` (invalidates all non-`me` queries). A 401 clears `["me"]`.
 - Keep `lib/types.ts` in sync with API responses by hand.
 - Task text is never inserted as HTML. CSP is strict (no inline script).
-- Focus timer state is in `localStorage` (timestamp-based, per user, synced across tabs).
+- Focus timer state is in `localStorage` (timestamp-based, per user, synced across tabs). Do not change `STORAGE_KEY` or the stored shape without a graceful fallback in `parseStored`. Sessions are written once, on finish (`POST /api/sessions` needs `actual_minutes`, 5-480).
 
 ## Active task
-TASK 01 (Plan Session -> Focus Timer): see `coordination/TASK_01_replace_plan_session_with_focus_timer.md`. Planned, not started. Do not add new "planned session" features in the meantime.
+TASK 01 (Plan Session -> Focus Timer): implemented, awaiting verification and deploy; see `coordination/TASK_01_replace_plan_session_with_focus_timer.md`.
+Model now: a "session" (table `study_sessions`, route `/api/sessions`) is ONE FINISHED timer run, created by the Focus Timer when the user finishes. There is no planned status and no scheduling. While running, the timer lives only in `localStorage`.
 
 ## Rules for agents
 - Do not touch legacy code without a decision logged in DECISIONS.md.

@@ -66,8 +66,11 @@ class ApiTestCase(unittest.TestCase):
         return self.make(client or self.alice, "/api/subjects", name=name, **overrides)
 
     def session(self, client=None, **overrides):
+        """A finished focus session. By default the whole timer length was logged."""
         data = {"session_date": day(), "start_time": "09:00", "duration_minutes": 45}
-        return self.make(client or self.alice, "/api/sessions", **{**data, **overrides})
+        data.update(overrides)
+        data.setdefault("actual_minutes", data["duration_minutes"])
+        return self.make(client or self.alice, "/api/sessions", **data)
 
     def titles(self, response):
         self.assertEqual(response.status_code, 200, response.text)

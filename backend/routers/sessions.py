@@ -1,5 +1,3 @@
-from typing import Literal
-
 from fastapi import APIRouter, Response
 
 from backend.deps import DB, CurrentUser
@@ -8,17 +6,15 @@ from backend.repos.common import date_param
 from backend.routers.tasks import subject_filter
 from backend.schemas import SessionIn, SessionPatch
 
-router = APIRouter(prefix="/api/sessions", tags=["study sessions"])
+router = APIRouter(prefix="/api/sessions", tags=["focus sessions"])
 
 
 @router.get("")
 def list_sessions(user: CurrentUser, db: DB, date_from: str | None = None,
-                  date_to: str | None = None, subject_id: str | None = None,
-                  status: Literal["planned", "completed"] | None = None):
+                  date_to: str | None = None, subject_id: str | None = None):
     return sessions.list_sessions(
         db, user["id"], date_from=date_param("date_from", date_from),
-        date_to=date_param("date_to", date_to), subject_id=subject_filter(subject_id),
-        status=status)
+        date_to=date_param("date_to", date_to), subject_id=subject_filter(subject_id))
 
 
 @router.post("", status_code=201)

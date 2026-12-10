@@ -9,8 +9,9 @@ const T0 = 1_700_000_000_000;
 
 const fresh = (overrides: Partial<FocusState> = {}): FocusState => ({
   ...begin({
-    userId: 7, sessionId: 12, ephemeral: false, label: "Chapter 4", subject: { name: "Physics", color: "blue" },
-    targetMinutes: 25, startedDay: "2026-12-09",
+    userId: 7, label: "Chapter 4", objective: "Chapter 4", subjectId: 3,
+    subject: { name: "Physics", color: "blue" }, targetMinutes: 25, startedDay: "2026-12-09",
+    startedTime: "14:30",
   }, T0),
   ...overrides,
 });
@@ -113,9 +114,19 @@ describe("persistence", () => {
     expect(parseStored(serialize(s), 7)).toEqual(s);
   });
 
-  it("round-trips a paused timer with a quick-focus session", () => {
-    const s = pause(fresh({ ephemeral: true, subject: null }), T0 + 3 * MIN);
+  it("round-trips a paused timer with no subject", () => {
+    const s = pause(fresh({ subject: null, subjectId: null, objective: "" }), T0 + 3 * MIN);
     expect(parseStored(serialize(s), 7)).toEqual(s);
+  });
+
+  it("drops a timer saved before sessions were created on finish (old format)", () => {
+    const old = { userId: 7, sessionId: 12, ephemeral: false, label: "Old", subject: null, targetMinutes: 25,
+      startedDay: "2026-12-09", bankedMs: 0, runningSince: T0 };
+    expect(parseStored(JSON.stringify(old), 7)).toBeNull();
+  });
+
+  it("starts a run whose id is its start time", () => {
+    expect(fresh().runId).toBe(T0);
   });
 
   it("rejects a timer saved by a different user", () => {
@@ -134,15 +145,18 @@ describe("persistence", () => {
   it("rejects entries with wrong or out-of-range fields", () => {
     const base = JSON.parse(serialize(fresh())) as Record<string, unknown>;
     const bad = (patch: Record<string, unknown>) => parseStored(JSON.stringify({ ...base, ...patch }), 7);
-    expect(bad({ sessionId: "12" })).toBeNull();
-    expect(bad({ sessionId: 1.5 })).toBeNull();
+    expect(bad({ runId: "12" })).toBeNull();
+    expect(bad({ runId: 1.5 })).toBeNull();
+    expect(bad({ subjectId: "3" })).toBeNull();
+    expect(bad({ objective: 5 })).toBeNull();
+    expect(bad({ startedTime: "9:05" })).toBeNull();
+    expect(bad({ startedTime: "24:00" })).toBeNull();
     expect(bad({ targetMinutes: 2 })).toBeNull();
     expect(bad({ targetMinutes: 9999 })).toBeNull();
     expect(bad({ bankedMs: -1 })).toBeNull();
     expect(bad({ bankedMs: "0" })).toBeNull();
     expect(bad({ runningSince: "now" })).toBeNull();
     expect(bad({ startedDay: "yesterday" })).toBeNull();
-    expect(bad({ ephemeral: "yes" })).toBeNull();
     expect(bad({ subject: { name: 5, color: "blue" } })).toBeNull();
     expect(bad({ label: undefined })).toBeNull();
   });

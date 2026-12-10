@@ -37,9 +37,7 @@ class TestQueryCounts(ApiTestCase):
             task = self.task(subject_id=ids[i % subjects], due_date=day(i % 5))
             if i % 3 == 0:
                 self.alice.patch(f"/api/tasks/{task['id']}", json={"completed": True})
-            session = self.session(subject_id=ids[i % subjects])
-            if i % 2 == 0:
-                self.alice.patch(f"/api/sessions/{session['id']}", json={"status": "completed"})
+            self.session(subject_id=ids[i % subjects])
 
     def count(self, path, **params):
         with CountStatements() as counter:

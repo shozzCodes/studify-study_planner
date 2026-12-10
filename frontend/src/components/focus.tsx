@@ -6,24 +6,21 @@ import { ColorDot } from "@/components/chips";
 import { Button } from "@/components/ui/button";
 import { Modal, useConfirm } from "@/components/ui/dialog";
 import { Field, Input, Select } from "@/components/ui/form";
-import { ApiError } from "@/lib/api";
 import { playChime } from "@/lib/chime";
 import { todayISO, formatMinutes } from "@/lib/dates";
 import {
   begin, elapsedMs, formatClock, loggedMinutes, MAX_LOG_MINUTES, MIN_LOG_MINUTES, parseStored, pause,
   progress, remainingMs, resume, serialize, statusOf, STORAGE_KEY, type FocusState,
 } from "@/lib/focus";
-import {
-  useCreateSession, useDeleteSession, useMe, useSubjects, useUpdateSession,
-} from "@/lib/hooks";
+import { useCreateSession, useMe, useSubjects } from "@/lib/hooks";
 import { errorMessage } from "@/lib/task-actions";
-import type { ColorKey, StudySession } from "@/lib/types";
+import type { ColorKey } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /* ---------- context ---------- */
 
-export interface QuickStart {
-  subject_id: number | null;
+export interface FocusStart {
+  subject: { id: number; name: string; color: string } | null;
   objective: string;
   minutes: number;
 }
@@ -31,12 +28,10 @@ export interface QuickStart {
 interface FocusApi {
   /** The running or paused timer, or null. Only one can exist at a time. */
   active: FocusState | null;
-  /** Start timing a planned session. */
-  startSession: (session: StudySession) => void;
-  /** Create a session for today and start timing it at once. */
-  startQuick: (input: QuickStart) => Promise<void>;
+  /** Start the timer. Nothing is saved until the user finishes and logs the time. */
+  start: (input: FocusStart) => void;
   /** Open the "Start focus" form (or the timer, if one is already running). */
-  openQuickStart: () => void;
+  openQuickStart: (preset?: { subjectId?: number }) => void;
   /** Open the full-size timer. */
   openTimer: () => void;
 }
@@ -98,13 +93,11 @@ function useNow(running: boolean): number {
 export function FocusProvider({ children }: { children: React.ReactNode }) {
   const userId = useMe().data!.id;
   const confirm = useConfirm();
-  const update = useUpdateSession();
   const create = useCreateSession();
-  const remove = useDeleteSession();
 
   const [state, setState] = React.useState<FocusState | null>(() => readStored(userId));
   const [expanded, setExpanded] = React.useState(false);
-  const [quickOpen, setQuickOpen] = React.useState(false);
+  const [quick, setQuick] = React.useState<{ subjectId?: number } | null>(null);
   const [busy, setBusy] = React.useState(false);
 
   React.useEffect(() => { writeStored(state); }, [state]);
@@ -121,70 +114,37 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
 
   React.useEffect(() => { if (!state) setExpanded(false); }, [state]);
 
-  const startSession = React.useCallback((session: StudySession) => {
+  const start = React.useCallback((input: FocusStart) => {
     if (state) {
-      toast.info("Finish or discard your current focus session first.");
       setExpanded(true);
       return;
     }
-    if (session.status !== "planned") return;
+    const now = new Date();
     setState(begin({
-      userId, sessionId: session.id, ephemeral: false,
-      label: session.objective || session.subject?.name || "Study session",
-      subject: session.subject ? { name: session.subject.name, color: session.subject.color } : null,
-      targetMinutes: session.duration_minutes, startedDay: todayISO(),
-    }, Date.now()));
+      userId,
+      label: input.objective || input.subject?.name || "Focus session",
+      objective: input.objective,
+      subjectId: input.subject?.id ?? null,
+      subject: input.subject ? { name: input.subject.name, color: input.subject.color } : null,
+      targetMinutes: input.minutes, startedDay: todayISO(), startedTime: format(now, "HH:mm"),
+    }, now.getTime()));
+    setQuick(null);
     setExpanded(true);
   }, [state, userId]);
-
-  const startQuick = React.useCallback(async (input: QuickStart) => {
-    const created = await create.mutateAsync({
-      subject_id: input.subject_id, objective: input.objective, session_date: todayISO(),
-      start_time: format(new Date(), "HH:mm"), duration_minutes: input.minutes,
-    });
-    setState(begin({
-      userId, sessionId: created.id, ephemeral: true,
-      label: created.objective || created.subject?.name || "Focus session",
-      subject: created.subject ? { name: created.subject.name, color: created.subject.color } : null,
-      targetMinutes: created.duration_minutes, startedDay: created.session_date,
-    }, Date.now()));
-    setQuickOpen(false);
-    setExpanded(true);
-  }, [create, userId]);
 
   const toggle = React.useCallback(() => {
     setState((s) => (s ? (statusOf(s) === "running" ? pause(s, Date.now()) : resume(s, Date.now())) : s));
   }, []);
-
-  async function removeEphemeral(s: FocusState): Promise<boolean> {
-    if (!s.ephemeral) return true;
-    try {
-      await remove.mutateAsync(s.sessionId);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) return true;   // already gone
-      toast.error(errorMessage(error));
-      return false;
-    }
-    return true;
-  }
 
   async function discard() {
     const s = state;
     if (!s || busy) return;
     const ok = await confirm({
       title: "Discard this focus session?",
-      description: s.ephemeral
-        ? "The time won't be logged and the session will be removed."
-        : "The time won't be logged. Your planned session stays in the planner.",
+      description: "The time won't be logged.",
       confirmLabel: "Discard", destructive: true,
     });
-    if (!ok) return;
-    setBusy(true);
-    try {
-      if (await removeEphemeral(s)) setState(null);
-    } finally {
-      setBusy(false);
-    }
+    if (ok) setState(null);
   }
 
   async function finish() {
@@ -197,19 +157,16 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
         description: `Study time under ${MIN_LOG_MINUTES} minutes can't be logged. Discard this timer?`,
         confirmLabel: "Discard", destructive: true,
       });
-      if (!ok) return;
-      setBusy(true);
-      try {
-        if (await removeEphemeral(s)) setState(null);
-      } finally {
-        setBusy(false);
-      }
+      if (ok) setState(null);
       return;
     }
     setBusy(true);
     try {
-      // The work happened on the day the timer started, so the session moves there if needed.
-      await update.mutateAsync({ id: s.sessionId, status: "completed", actual_minutes: minutes, session_date: s.startedDay });
+      // The work happened on the day the timer started, so that is the day it is recorded on.
+      await create.mutateAsync({
+        subject_id: s.subjectId, objective: s.objective, session_date: s.startedDay,
+        start_time: s.startedTime, duration_minutes: s.targetMinutes, actual_minutes: minutes,
+      });
       setState(null);
       toast.success(`Logged ${formatMinutes(minutes)}${s.subject ? ` of ${s.subject.name}` : ""}`);
     } catch (error) {
@@ -221,11 +178,10 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
 
   const api = React.useMemo<FocusApi>(() => ({
     active: state,
-    startSession,
-    startQuick,
-    openQuickStart: () => (state ? setExpanded(true) : setQuickOpen(true)),
+    start,
+    openQuickStart: (preset) => (state ? setExpanded(true) : setQuick(preset ?? {})),
     openTimer: () => setExpanded(true),
-  }), [state, startSession, startQuick]);
+  }), [state, start]);
 
   return (
     <FocusContext.Provider value={api}>
@@ -235,7 +191,7 @@ export function FocusProvider({ children }: { children: React.ReactNode }) {
         <FocusLive state={state} expanded={expanded} busy={busy} onExpandedChange={setExpanded}
           onToggle={toggle} onFinish={() => void finish()} onDiscard={() => void discard()} />
       )}
-      <QuickStartDialog open={quickOpen} onOpenChange={setQuickOpen} />
+      <QuickStartDialog preset={quick} onClose={() => setQuick(null)} />
     </FocusContext.Provider>
   );
 }
@@ -262,14 +218,14 @@ function FocusLive({ state, expanded, busy, onExpandedChange, onToggle, onFinish
   const done = loggedMinutes(elapsedMs(state, now));
 
   // "Time's up": once per session, and not again after a page reload that lands past zero.
-  const alertedFor = React.useRef<number | null>(reached ? state.sessionId : null);
+  const alertedFor = React.useRef<number | null>(reached ? state.runId : null);
   React.useEffect(() => {
     if (!reached) { alertedFor.current = null; return; }
-    if (alertedFor.current === state.sessionId) return;
-    alertedFor.current = state.sessionId;
+    if (alertedFor.current === state.runId) return;
+    alertedFor.current = state.runId;
     toast.success("Time's up. Nice work!", { description: "Keep going, or finish to log your time.", duration: 12_000 });
     playChime();
-  }, [reached, state.sessionId]);
+  }, [reached, state.runId]);
 
   // Show the countdown in the browser tab, so it is visible from other tabs.
   const baseTitle = React.useRef(document.title);
@@ -349,29 +305,28 @@ function Ring({ size, stroke, value, className, children }: {
   );
 }
 
-/* ---------- "Start focus" without a plan ---------- */
+/* ---------- the "Start focus" form ---------- */
 
 const PRESETS = [15, 25, 45, 60];
 
-function QuickStartDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+function QuickStartDialog({ preset, onClose }: { preset: { subjectId?: number } | null; onClose: () => void }) {
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title="Start focus" description="Start a timer now. Your time is logged as a study session when you finish.">
-      {open && <QuickStartForm onClose={() => onOpenChange(false)} />}
+    <Modal open={preset !== null} onOpenChange={(open) => { if (!open) onClose(); }} title="Start focus" description="Start a timer now. Your time is logged as a study session when you finish.">
+      {preset !== null && <QuickStartForm subjectId={preset.subjectId} onClose={onClose} />}
     </Modal>
   );
 }
 
-function QuickStartForm({ onClose }: { onClose: () => void }) {
+function QuickStartForm({ subjectId, onClose }: { subjectId?: number; onClose: () => void }) {
   const me = useMe().data!;
   const subjects = useSubjects();
-  const { startQuick } = useFocus();
-  const [subject, setSubject] = React.useState("");
+  const { start } = useFocus();
+  const [subject, setSubject] = React.useState(subjectId ? String(subjectId) : "");
   const [objective, setObjective] = React.useState("");
   const [minutes, setMinutes] = React.useState(String(me.settings.default_session_minutes));
   const [error, setError] = React.useState("");
-  const [busy, setBusy] = React.useState(false);
 
-  async function submit(event: React.FormEvent) {
+  function submit(event: React.FormEvent) {
     event.preventDefault();
     const value = Number(minutes);
     if (!Number.isInteger(value) || value < MIN_LOG_MINUTES || value > MAX_LOG_MINUTES) {
@@ -379,18 +334,15 @@ function QuickStartForm({ onClose }: { onClose: () => void }) {
       return;
     }
     setError("");
-    setBusy(true);
-    try {
-      await startQuick({ subject_id: subject ? Number(subject) : null, objective: objective.trim(), minutes: value });
-      onClose();
-    } catch (err) {
-      toast.error(errorMessage(err));
-      setBusy(false);
-    }
+    const chosen = subjects.data?.find((s) => String(s.id) === subject);
+    start({
+      subject: chosen ? { id: chosen.id, name: chosen.name, color: chosen.color } : null,
+      objective: objective.trim(), minutes: value,
+    });
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} noValidate className="space-y-4">
+    <form onSubmit={submit} noValidate className="space-y-4">
       <Field label="What will you work on?" htmlFor="focus-objective">
         <Input id="focus-objective" value={objective} onChange={(e) => setObjective(e.target.value)} maxLength={300} placeholder="e.g. Chapter 4 practice problems" autoFocus />
       </Field>
@@ -411,24 +363,28 @@ function QuickStartForm({ onClose }: { onClose: () => void }) {
       </Field>
       <div className="flex justify-end gap-2 pt-1">
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-        <Button type="submit" loading={busy}><Play />Start</Button>
+        <Button type="submit"><Play />Start</Button>
       </div>
     </form>
   );
 }
 
-/* ---------- button for session rows ---------- */
+/* ---------- the "Start focus" button used across the app ---------- */
 
-export function FocusStartButton({ session, iconOnly = false }: { session: StudySession; iconOnly?: boolean }) {
-  const { active, startSession, openTimer } = useFocus();
-  if (session.status !== "planned") return null;
-  const mine = active?.sessionId === session.id;
-  if (mine) {
-    return iconOnly
-      ? <Button variant="secondary" size="icon-sm" onClick={openTimer} aria-label="Open focus timer"><Timer /></Button>
-      : <Button variant="secondary" size="sm" onClick={openTimer}><Timer />In focus</Button>;
+export function StartFocusButton({ subjectId, variant = "default", size, className }: {
+  subjectId?: number;
+  variant?: "default" | "secondary" | "outline" | "ghost";
+  size?: "default" | "sm";
+  className?: string;
+}) {
+  const { active, openQuickStart, openTimer } = useFocus();
+  if (active) {
+    return <Button variant="secondary" size={size} className={className} onClick={openTimer}><Timer />In focus</Button>;
   }
-  return iconOnly
-    ? <Button variant="ghost" size="icon-sm" onClick={() => startSession(session)} aria-label="Start focus timer" title="Start focus timer"><Play /></Button>
-    : <Button variant="outline" size="sm" onClick={() => startSession(session)} aria-label={`Start focus timer for ${session.objective || session.subject?.name || "study session"}`}><Play />Focus</Button>;
+  return (
+    <Button variant={variant} size={size} className={className}
+      onClick={() => openQuickStart(subjectId ? { subjectId } : undefined)}>
+      <Play />Start focus
+    </Button>
+  );
 }

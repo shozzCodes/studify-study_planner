@@ -7,8 +7,11 @@ Last updated: 2026-12-09 by Agent-01
 - Created `CLAUDE.md` and `coordination/*` (this folder).
 - No application code was modified. Nothing was run (no repo checkout, no database access).
 
-## Update: TASK 01 scoped (2026-12-09)
-Owner assigned: replace "Plan Session" with "Focus Timer", and said NOT to implement until told. Agent-01 mapped the impact, asked four questions, and recorded the answers and a full plan in `TASK_01_replace_plan_session_with_focus_timer.md`. Read that file before touching sessions, the planner page, the focus timer, or insights. Wait for the owner's go, then begin at P0. Confirm the three assumptions A1/A2/A3 with the owner early (A2 changes how the timer persists).
+## Update: TASK 01 implemented (2026-12-10), needs verification
+The code is written and committed locally (baseline commit rebuilt from the ingest + 4 phase commits). It was only partly verifiable in the sandbox. FIRST: apply it to the real repo, then run the checklist in `TASK_01_...md` under VERIFICATION. Do not deploy before backing up the database (migration 002 deletes planned sessions and drops a column).
+
+## Earlier update: TASK 01 scoped (2026-12-09)
+Owner assigned: replace "Plan Session" with "Focus Timer", and said NOT to implement until told. Agent-01 mapped the impact, asked four questions, and recorded the answers and a full plan in `TASK_01_replace_plan_session_with_focus_timer.md`. Read that file before touching sessions, the planner page, the focus timer, or insights. (Superseded by the update above.)
 
 ## What the next agent must know
 - Live vs legacy code split: see `CLAUDE.md`. Easy to get wrong, since both stacks sit under `backend/`.

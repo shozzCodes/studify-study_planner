@@ -30,8 +30,8 @@ function TaskPill({ task, onOpen }: { task: Task; onOpen: (task: Task) => void }
 function SessionPill({ session, onOpen }: { session: StudySession; onOpen: (s: StudySession) => void }) {
   return (
     <button type="button" onClick={(e) => { e.stopPropagation(); onOpen(session); }}
-      title={session.objective || session.subject?.name || "Study session"}
-      className={cn("flex w-full items-center gap-1 truncate rounded-[4px] bg-primary-soft px-1.5 py-0.5 text-left text-[11px] leading-4 text-primary hover:brightness-95", session.status === "completed" && "opacity-60")}>
+      title={session.objective || session.subject?.name || "Focus session"}
+      className="flex w-full items-center gap-1 truncate rounded-[4px] bg-primary-soft px-1.5 py-0.5 text-left text-[11px] leading-4 text-primary hover:brightness-95">
       <Clock className="size-3 shrink-0" aria-hidden />
       <span className="truncate">{formatTime(session.start_time)} {session.objective || session.subject?.name || "Study"}</span>
     </button>
@@ -41,7 +41,7 @@ function SessionPill({ session, onOpen }: { session: StudySession; onOpen: (s: S
 export default function CalendarPage() {
   const me = useMe().data!;
   const today = useToday();
-  const { newTask, newSession, editTask, editSession } = useDialogs();
+  const { newTask, editTask, editSession } = useDialogs();
   const weekStart = me.settings.week_starts_on;
   const [view, setView] = React.useState<"month" | "week">("month");
   const [anchor, setAnchor] = React.useState(() => parseDay(today));
@@ -94,9 +94,8 @@ export default function CalendarPage() {
 
   return (
     <>
-      <PageHeader title="Calendar" description="Deadlines and study sessions at a glance."
+      <PageHeader title="Calendar" description="Deadlines and focus sessions at a glance."
         actions={<>
-          <Button variant="outline" onClick={() => newSession({ session_date: selected })}><Clock />Plan session</Button>
           <Button onClick={() => newTask({ due_date: selected })}><Plus />New task</Button>
         </>} />
 
@@ -108,7 +107,7 @@ export default function CalendarPage() {
         <div className="ml-auto flex items-center gap-3">
           <span className="hidden items-center gap-3 text-xs text-muted-foreground sm:flex">
             <span className="flex items-center gap-1.5"><span className="h-3 w-1 rounded-sm bg-muted-foreground/60" />Task due</span>
-            <span className="flex items-center gap-1.5"><Clock className="size-3 text-primary" />Study session</span>
+            <span className="flex items-center gap-1.5"><Clock className="size-3 text-primary" />Focus session</span>
           </span>
           <Segmented<"month" | "week"> label="View" value={view} onChange={setView} options={[{ value: "month", label: "Month" }, { value: "week", label: "Week" }]} />
         </div>
@@ -131,11 +130,11 @@ export default function CalendarPage() {
             <CardHeader title={format(parseDay(selected), "EEEE, MMMM d")} className="pb-3"
               action={<div className="flex gap-1"><Button variant="ghost" size="icon-sm" aria-label="Add task on this day" onClick={() => newTask({ due_date: selected })}><Plus /></Button></div>} />
             {chosen.sessions.length + chosen.tasks.length === 0 ? (
-              <EmptyState icon={<CalendarDays />} title="Nothing on this day" description="Add a task or plan a study session."
-                action={<div className="flex gap-2"><Button size="sm" onClick={() => newTask({ due_date: selected })}>Add task</Button><Button size="sm" variant="outline" onClick={() => newSession({ session_date: selected })}>Plan session</Button></div>} className="py-8" />
+              <EmptyState icon={<CalendarDays />} title="Nothing on this day" description="Add a task due on this day."
+                action={<Button size="sm" onClick={() => newTask({ due_date: selected })}>Add task</Button>} className="py-8" />
             ) : (
               <div className="border-t">
-                {chosen.sessions.map((s) => <SessionCard key={s.id} session={s} today={today} />)}
+                {chosen.sessions.map((s) => <SessionCard key={s.id} session={s} />)}
                 <TaskList tasks={chosen.tasks} today={today} showDue={false} />
               </div>
             )}

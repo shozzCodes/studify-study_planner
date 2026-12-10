@@ -94,10 +94,10 @@ export default function SettingsPage() {
               <Segmented<WeekStart> label="Week starts on" value={me.settings.week_starts_on} onChange={(v) => void instant({ week_starts_on: v }, "Week start updated")}
                 options={[{ value: "monday", label: "Monday" }, { value: "sunday", label: "Sunday" }]} />
             </Field>
-            <Field label="Daily study goal (hours)" htmlFor="set-goal" error={errors.daily_goal_minutes} hint="Used for progress on the dashboard and planner.">
+            <Field label="Daily study goal (hours)" htmlFor="set-goal" error={errors.daily_goal_minutes} hint="Used for progress on the dashboard and the Focus page.">
               <Input id="set-goal" type="number" min={0.25} max={24} step={0.25} value={goalHours} onChange={(e) => setGoalHours(e.target.value)} aria-invalid={!!errors.daily_goal_minutes} />
             </Field>
-            <Field label="Default session length" htmlFor="set-session" error={errors.default_session_minutes}>
+            <Field label="Default focus length" htmlFor="set-session" error={errors.default_session_minutes}>
               <Select id="set-session" value={sessionMinutes} onChange={(e) => setSessionMinutes(e.target.value)}>
                 {[...new Set([...DURATION_PRESETS, Number(sessionMinutes)])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m} minutes</option>)}
               </Select>

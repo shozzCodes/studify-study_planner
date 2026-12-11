@@ -1,0 +1,382 @@
+From 816ee74f9b1973de1221f516d2d619829773821f Mon Sep 17 00:00:00 2001
+From: Agent <agent@studify>
+Date: Fri, 11 Dec 2026 12:16:38 +0000
+Subject: [PATCH] Theme control: small animated Light/Dark switch, System only
+ in Settings
+
+---
+ coordination/CURRENT_STATUS.md               |  2 +-
+ coordination/DECISIONS.md                    |  1 +
+ coordination/HANDOVER.md                     |  4 +-
+ coordination/TASK_02_sidebar_theme_slider.md | 20 +++++
+ e2e/run_e2e.py                               | 25 +++----
+ frontend/e2e/run_e2e.py                      | 25 +++----
+ frontend/src/components/theme-slider.tsx     | 77 ++++++++++++++------
+ frontend/src/index.css                       | 55 --------------
+ frontend/src/lib/theme.test.ts               | 23 +-----
+ frontend/src/lib/theme.ts                    | 12 ---
+ 10 files changed, 102 insertions(+), 142 deletions(-)
+
+diff --git a/coordination/CURRENT_STATUS.md b/coordination/CURRENT_STATUS.md
+index ded0fe3..4b470bb 100644
+--- a/coordination/CURRENT_STATUS.md
++++ b/coordination/CURRENT_STATUS.md
+@@ -10,7 +10,7 @@ Last updated: 2026-12-11
+ ## In progress
+ - TASK 01: Replace "Plan Session" with "Focus Timer". State: IMPLEMENTED in local commits, NOT YET TESTED against the real suites and NOT DEPLOYED. What was built, what was verified in the sandbox, and exactly what still must be run are in `coordination/TASK_01_replace_plan_session_with_focus_timer.md` (sections WHAT WAS BUILT, VERIFICATION, DEPLOY / SAFETY).
+ 
+-- TASK 02: Sidebar theme slider (Light, System, Dark). State: IMPLEMENTED on branch `task-02-theme-slider`, typecheck, unit tests and build pass, NOT YET run in a real browser or in `e2e/run_e2e.py`. Details and what to check: `TASK_02_sidebar_theme_slider.md`. Frontend only, no migration.
++- TASK 02: Sidebar Light/Dark switch (small, animated; System only on the Settings page). State: IMPLEMENTED on branch `task-02-theme-slider`, typecheck, unit tests and build pass, NOT YET run in a real browser or in `e2e/run_e2e.py`. Details and what to check: `TASK_02_sidebar_theme_slider.md`. Frontend only, no migration.
+ 
+ ## Open issues (found in review, unverified by running anything)
+ 1. Stale tests: `test_api.py` (SQLite-era `Settings(database_path=...)`), `test_frontend.py` (imports missing `FRONTEND_DIR`), `test_inspector.py`, and about 15 modules importing legacy layers (SQLite `test_db.py`, `test_task_repository.py`, etc.). `unittest discover` will likely fail or error. Confirm by running.
+diff --git a/coordination/DECISIONS.md b/coordination/DECISIONS.md
+index 139722d..6b03805 100644
+--- a/coordination/DECISIONS.md
++++ b/coordination/DECISIONS.md
+@@ -21,4 +21,5 @@ D-001 to D-007 were inferred by Agent-01 from README and code comments, not from
+ - D-016 [APPLIED, TASK 02] The slider is a native range input. Keyboard and screen-reader behaviour come with it, and its `slider` role cannot clash with the Settings radios that the e2e test clicks by name.
+ - D-017 [APPLIED, TASK 02] Theme changes are optimistic and saved 400 ms after the last change, with rollback and a toast on failure. The pending save lives outside React so closing the mobile drawer does not drop it.
+ - D-018 [APPLIED, TASK 02] The Settings page theme control is unchanged. Both controls use `me.settings.theme`, so there is one source of truth and `App.tsx` `Gate` still applies the class.
++- D-019 [DECIDED by owner 2026-12-11, TASK 02 revision] The sidebar control is a small Light/Dark switch only. "System" is removed from the sidebar and stays on the Settings page. Supersedes D-015 and D-016 (three positions, native range input). A user whose saved theme is "System" sees the mode their device uses now; the first click saves an explicit Light or Dark. D-017 and D-018 still apply.
+ 
+diff --git a/coordination/HANDOVER.md b/coordination/HANDOVER.md
+index 58fc66d..8f1cd6a 100644
+--- a/coordination/HANDOVER.md
++++ b/coordination/HANDOVER.md
+@@ -8,8 +8,8 @@ Last updated: 2026-12-11
+ - No application code was modified. Nothing was run (no repo checkout, no database access).
+ 
+ ## Update: TASK 02 implemented (2026-12-11), needs a browser check
+-Sidebar theme slider, frontend only. Owner chose all recommended options (D-015 to D-018). Files: `lib/theme.ts`, `lib/hooks.ts`,
+-`lib/theme.test.ts`, `components/theme-slider.tsx`, `components/app-shell.tsx`, `index.css`, both `run_e2e.py`. FIRST: apply on top of
++Sidebar theme control, frontend only. First built as a 3-position slider (D-015 to D-018), then revised the same day to a small Light/Dark switch with animation (D-019). Files: `lib/theme.ts`, `lib/hooks.ts`,
++`lib/theme.test.ts`, `components/theme-slider.tsx`, `components/app-shell.tsx`, both `run_e2e.py`. FIRST: apply on top of
+ TASK 01, run `npm run typecheck && npm test && npm run build`, then `python e2e/run_e2e.py`, then look at the slider in a real browser
+ (light, dark, desktop, mobile drawer). See `TASK_02_sidebar_theme_slider.md`.
+ 
+diff --git a/coordination/TASK_02_sidebar_theme_slider.md b/coordination/TASK_02_sidebar_theme_slider.md
+index 1d4597a..112d7da 100644
+--- a/coordination/TASK_02_sidebar_theme_slider.md
++++ b/coordination/TASK_02_sidebar_theme_slider.md
+@@ -1,5 +1,7 @@
+ # TASK 02: Theme slider in the sidebar
+ 
++> REVISED 2026-12-11: the control is now a small Light/Dark switch (see "Revision" at the end). Sections above describe the first version.
++
+ Owner request (2026-12-11): put a theme changer slider in the side navbar. Plan first, then implement with the
+ recommended options. Frontend only: no backend change, no migration.
+ 
+@@ -48,3 +50,21 @@ NOT run (no browser could be installed in the sandbox):
+   the first change. This is intended.
+ - Not done, by design: the flash of the wrong theme before React loads (needs an external script because of the CSP), theme sync
+   between open tabs.
++
++## Revision (2026-12-11): small, Light/Dark only, animated
++Owner asked for a smaller, minimalist control with only Light and Dark (System removed from the sidebar only) and a switching animation.
++- `theme-slider.tsx` is now one `<button role="switch" aria-checked>` labelled "Dark mode": a 36x20 px pill with a 14 px thumb that
++  slides with a springy ease (300 ms) while the pill colour fades, and tiny 10 px Sun/Moon icons inside the thumb that turn and
++  fade over each other. Press feedback: thumb shrinks slightly. Pure Tailwind classes; the global reduced-motion rule turns the
++  animation off for users who ask for that. The custom range-input CSS in `index.css` was deleted.
++- Removed from `theme.ts`: `THEME_ORDER`, `THEME_LABELS`, `themeToIndex`, `indexToTheme` (and their 4 tests). `createThemeSaver` and
++  `useTheme` are unchanged. The Settings page still offers Light, Dark and System.
++- A user whose saved theme is "System" sees the switch ON or OFF according to the device (it follows OS changes live); one click
++  saves the opposite, explicit theme.
++- e2e steps in both runners now use `get_by_role("switch", name="Dark mode")`: click to Light, click to Dark, persists after reload,
++  Space key.
++- Verified: `tsc` clean, 53 unit tests pass, build OK and the generated CSS contains every class used. A throwaway jsdom check
++  (not committed) passed 7/7 three times: switch semantics, instant apply, one save with `{"theme":"dark"}`, toggling back,
++  System-on-dark-device shows ON and saves `light` on click, failed save rolls back to System with the error toast.
++- NOT verified: how it looks and animates in a real browser, and the Playwright steps (no browser in the sandbox).
++
+diff --git a/e2e/run_e2e.py b/e2e/run_e2e.py
+index 09886e2..6bd34a3 100644
+--- a/e2e/run_e2e.py
++++ b/e2e/run_e2e.py
+@@ -204,20 +204,19 @@ def run():
+         expect(page.locator("html")).to_have_class(re.compile("dark")); step("theme persists after reload")
+         page.get_by_role("link", name="Dashboard").click(); page.wait_for_timeout(700)
+         page.screenshot(path=SHOTS + "/22-dashboard-dark.png", full_page=True)
+-        # ---- sidebar theme slider: instant, keyboard friendly, saved after a short pause
+-        slider = page.get_by_role("slider", name="Theme")
+-        expect(slider).to_have_attribute("aria-valuetext", "Dark")
+-        slider.fill("1")
+-        expect(slider).to_have_attribute("aria-valuetext", "System")
+-        slider.fill("0")
+-        expect(page.locator("html")).not_to_have_class(re.compile("dark")); step("sidebar slider: Light applies instantly")
+-        slider.fill("2")
+-        expect(page.locator("html")).to_have_class(re.compile("dark")); step("sidebar slider: Dark applies instantly")
+-        page.wait_for_timeout(900)          # the save is sent once the slider stops moving
++        # ---- sidebar dark-mode switch (Light/Dark only): instant, keyboard friendly, saved after a short pause
++        toggle = page.get_by_role("switch", name="Dark mode")
++        expect(toggle).to_have_attribute("aria-checked", "true")
++        toggle.click()
++        expect(page.locator("html")).not_to_have_class(re.compile("dark"))
++        expect(toggle).to_have_attribute("aria-checked", "false"); step("sidebar switch: Light applies instantly")
++        toggle.click()
++        expect(page.locator("html")).to_have_class(re.compile("dark")); step("sidebar switch: Dark applies instantly")
++        page.wait_for_timeout(900)          # the save is sent once the switch stops moving
+         page.reload(); page.wait_for_load_state("networkidle")
+-        expect(page.get_by_role("slider", name="Theme")).to_have_attribute("aria-valuetext", "Dark"); step("sidebar slider: choice persists after reload")
+-        page.get_by_role("slider", name="Theme").focus(); page.keyboard.press("Home")
+-        expect(page.locator("html")).not_to_have_class(re.compile("dark")); step("sidebar slider: keyboard works")
++        expect(page.get_by_role("switch", name="Dark mode")).to_have_attribute("aria-checked", "true"); step("sidebar switch: choice persists after reload")
++        page.get_by_role("switch", name="Dark mode").focus(); page.keyboard.press("Space")
++        expect(page.locator("html")).not_to_have_class(re.compile("dark")); step("sidebar switch: keyboard works")
+         page.wait_for_timeout(900)
+         page.get_by_role("link", name="Settings").click()
+         page.get_by_role("radio", name="Light").click()
+diff --git a/frontend/e2e/run_e2e.py b/frontend/e2e/run_e2e.py
+index 5e809c7..4647236 100644
+--- a/frontend/e2e/run_e2e.py
++++ b/frontend/e2e/run_e2e.py
+@@ -205,20 +205,19 @@ def run():
+         expect(page.locator("html")).to_have_class(re.compile("dark")); step("theme persists after reload")
+         page.get_by_role("link", name="Dashboard").click(); page.wait_for_timeout(700)
+         page.screenshot(path=SHOTS + "/22-dashboard-dark.png", full_page=True)
+-        # ---- sidebar theme slider: instant, keyboard friendly, saved after a short pause
+-        slider = page.get_by_role("slider", name="Theme")
+-        expect(slider).to_have_attribute("aria-valuetext", "Dark")
+-        slider.fill("1")
+-        expect(slider).to_have_attribute("aria-valuetext", "System")
+-        slider.fill("0")
+-        expect(page.locator("html")).not_to_have_class(re.compile("dark")); step("sidebar slider: Light applies instantly")
+-        slider.fill("2")
+-        expect(page.locator("html")).to_have_class(re.compile("dark")); step("sidebar slider: Dark applies instantly")
+-        page.wait_for_timeout(900)          # the save is sent once the slider stops moving
++        # ---- sidebar dark-mode switch (Light/Dark only): instant, keyboard friendly, saved after a short pause
++        toggle = page.get_by_role("switch", name="Dark mode")
++        expect(toggle).to_have_attribute("aria-checked", "true")
++        toggle.click()
++        expect(page.locator("html")).not_to_have_class(re.compile("dark"))
++        expect(toggle).to_have_attribute("aria-checked", "false"); step("sidebar switch: Light applies instantly")
++        toggle.click()
++        expect(page.locator("html")).to_have_class(re.compile("dark")); step("sidebar switch: Dark applies instantly")
++        page.wait_for_timeout(900)          # the save is sent once the switch stops moving
+         page.reload(); page.wait_for_load_state("networkidle")
+-        expect(page.get_by_role("slider", name="Theme")).to_have_attribute("aria-valuetext", "Dark"); step("sidebar slider: choice persists after reload")
+-        page.get_by_role("slider", name="Theme").focus(); page.keyboard.press("Home")
+-        expect(page.locator("html")).not_to_have_class(re.compile("dark")); step("sidebar slider: keyboard works")
++        expect(page.get_by_role("switch", name="Dark mode")).to_have_attribute("aria-checked", "true"); step("sidebar switch: choice persists after reload")
++        page.get_by_role("switch", name="Dark mode").focus(); page.keyboard.press("Space")
++        expect(page.locator("html")).not_to_have_class(re.compile("dark")); step("sidebar switch: keyboard works")
+         page.wait_for_timeout(900)
+         page.get_by_role("link", name="Settings").click()
+         page.get_by_role("radio", name="Light").click()
+diff --git a/frontend/src/components/theme-slider.tsx b/frontend/src/components/theme-slider.tsx
+index 17000b9..58877fe 100644
+--- a/frontend/src/components/theme-slider.tsx
++++ b/frontend/src/components/theme-slider.tsx
+@@ -1,33 +1,62 @@
+ import { Moon, Sun } from "lucide-react";
++import { useSyncExternalStore } from "react";
+ import { useTheme } from "@/lib/hooks";
+-import { indexToTheme, THEME_LABELS, THEME_ORDER, themeToIndex } from "@/lib/theme";
+ import { cn } from "@/lib/utils";
+ 
+-/** Three-step theme slider for the sidebar: Light, System, Dark. Changes apply instantly. */
++const DARK_QUERY = "(prefers-color-scheme: dark)";
++
++function subscribeToSystemTheme(onChange: () => void) {
++  const media = window.matchMedia(DARK_QUERY);
++  media.addEventListener("change", onChange);
++  return () => media.removeEventListener("change", onChange);
++}
++const systemPrefersDark = () => window.matchMedia(DARK_QUERY).matches;
++
++/** One tiny icon inside the thumb; the inactive one fades out while turning and shrinking. */
++const iconClass = (active: boolean, turn: string) =>
++  cn("col-start-1 row-start-1 size-2.5 transition-all duration-300 ease-out",
++    active ? "rotate-0 scale-100 opacity-100" : `${turn} scale-50 opacity-0`);
++
++/**
++ * Compact Light/Dark switch for the sidebar. Only two choices here; "System" stays on the Settings page.
++ * A user whose theme is "System" sees whichever mode their device is using now, and the first click sets
++ * the opposite one explicitly.
++ */
+ export function ThemeSlider({ className }: { className?: string }) {
+   const { theme, setTheme } = useTheme();
+-  const label = THEME_LABELS[theme];
++  const systemDark = useSyncExternalStore(subscribeToSystemTheme, systemPrefersDark, () => false);
++  const isDark = theme === "dark" || (theme === "system" && systemDark);
++
+   return (
+-    <div className={cn("rounded-lg border bg-card px-3 py-2", className)}>
+-      <div className="mb-1.5 flex items-center justify-between text-xs">
+-        <label htmlFor="theme-slider" className="font-medium text-muted-foreground">Theme</label>
+-        <span aria-hidden className="font-medium">{label}</span>
+-      </div>
+-      <div className="flex items-center gap-2 text-muted-foreground">
+-        <Sun className="size-3.5 shrink-0" aria-hidden />
+-        <input
+-          id="theme-slider"
+-          type="range"
+-          className="theme-slider min-w-0 flex-1"
+-          min={0}
+-          max={THEME_ORDER.length - 1}
+-          step={1}
+-          value={themeToIndex(theme)}
+-          aria-valuetext={label}
+-          onChange={(event) => setTheme(indexToTheme(Number(event.target.value)))}
+-        />
+-        <Moon className="size-3.5 shrink-0" aria-hidden />
+-      </div>
+-    </div>
++    <button
++      type="button"
++      role="switch"
++      aria-checked={isDark}
++      onClick={() => setTheme(isDark ? "light" : "dark")}
++      className={cn(
++        "group flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
++        className,
++      )}
++    >
++      Dark mode
++      <span
++        aria-hidden
++        className={cn(
++          "relative h-5 w-9 shrink-0 rounded-full border transition-colors duration-300",
++          isDark ? "border-primary bg-primary" : "border-border bg-muted",
++        )}
++      >
++        <span
++          className={cn(
++            "absolute left-0.5 top-0.5 grid size-3.5 place-items-center rounded-full bg-white shadow-sm",
++            "transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-active:scale-90",
++            isDark ? "translate-x-4" : "translate-x-0",
++          )}
++        >
++          <Sun className={cn(iconClass(!isDark, "rotate-90"), "text-warning")} />
++          <Moon className={cn(iconClass(isDark, "-rotate-90"), "text-primary")} />
++        </span>
++      </span>
++    </button>
+   );
+ }
+diff --git a/frontend/src/index.css b/frontend/src/index.css
+index b5c7b81..4166be9 100644
+--- a/frontend/src/index.css
++++ b/frontend/src/index.css
+@@ -101,61 +101,6 @@
+   input[type="date"], input[type="time"] { min-height: 2.25rem; }
+ }
+ 
+-/* Sidebar theme slider: a native range input, so keyboard and screen-reader behaviour come for free. */
+-@layer components {
+-  .theme-slider {
+-    -webkit-appearance: none;
+-    appearance: none;
+-    height: 1.25rem;
+-    background: transparent;
+-    cursor: pointer;
+-  }
+-  .theme-slider::-webkit-slider-runnable-track {
+-    height: 6px;
+-    border-radius: 9999px;
+-    background: var(--muted);
+-    box-shadow: inset 0 0 0 1px var(--border);
+-  }
+-  .theme-slider::-moz-range-track {
+-    height: 6px;
+-    border-radius: 9999px;
+-    background: var(--muted);
+-    box-shadow: inset 0 0 0 1px var(--border);
+-  }
+-  .theme-slider::-webkit-slider-thumb {
+-    -webkit-appearance: none;
+-    appearance: none;
+-    width: 16px;
+-    height: 16px;
+-    margin-top: -5px;            /* centres the 16px thumb on the 6px track */
+-    border: 2px solid var(--card);
+-    border-radius: 9999px;
+-    background: var(--primary);
+-    box-shadow: 0 0 0 1px var(--primary);
+-    transition: transform 0.12s ease-out, box-shadow 0.12s ease-out;
+-  }
+-  .theme-slider::-moz-range-thumb {
+-    box-sizing: border-box;
+-    width: 16px;
+-    height: 16px;
+-    border: 2px solid var(--card);
+-    border-radius: 9999px;
+-    background: var(--primary);
+-    box-shadow: 0 0 0 1px var(--primary);
+-    transition: transform 0.12s ease-out, box-shadow 0.12s ease-out;
+-  }
+-  .theme-slider:hover::-webkit-slider-thumb { transform: scale(1.1); }
+-  .theme-slider:hover::-moz-range-thumb { transform: scale(1.1); }
+-  /* The ring goes on the thumb, not the whole input, so it follows the handle. */
+-  .theme-slider:focus-visible { outline: none; }
+-  .theme-slider:focus-visible::-webkit-slider-thumb {
+-    box-shadow: 0 0 0 1px var(--primary), 0 0 0 4px color-mix(in srgb, var(--ring) 40%, transparent);
+-  }
+-  .theme-slider:focus-visible::-moz-range-thumb {
+-    box-shadow: 0 0 0 1px var(--primary), 0 0 0 4px color-mix(in srgb, var(--ring) 40%, transparent);
+-  }
+-}
+-
+ @media (prefers-reduced-motion: reduce) {
+   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+ }
+diff --git a/frontend/src/lib/theme.test.ts b/frontend/src/lib/theme.test.ts
+index a6ddaf3..df99c84 100644
+--- a/frontend/src/lib/theme.test.ts
++++ b/frontend/src/lib/theme.test.ts
+@@ -1,28 +1,7 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+-import { createThemeSaver, indexToTheme, THEME_LABELS, THEME_ORDER, themeToIndex } from "./theme";
++import { createThemeSaver } from "./theme";
+ import type { Theme } from "./types";
+ 
+-describe("slider positions", () => {
+-  it("runs light, system, dark from left to right", () => {
+-    expect([...THEME_ORDER]).toEqual(["light", "system", "dark"]);
+-    expect(THEME_ORDER.map(themeToIndex)).toEqual([0, 1, 2]);
+-  });
+-
+-  it("round-trips every theme", () => {
+-    for (const theme of THEME_ORDER) expect(indexToTheme(themeToIndex(theme))).toBe(theme);
+-  });
+-
+-  it("falls back to system for positions outside the slider", () => {
+-    expect(indexToTheme(-1)).toBe("system");
+-    expect(indexToTheme(3)).toBe("system");
+-    expect(indexToTheme(Number.NaN)).toBe("system");
+-  });
+-
+-  it("has a label for every theme", () => {
+-    for (const theme of THEME_ORDER) expect(THEME_LABELS[theme].length).toBeGreaterThan(0);
+-  });
+-});
+-
+ describe("createThemeSaver", () => {
+   let shown: Theme | undefined;
+   let persist: ReturnType<typeof vi.fn<(theme: Theme) => Promise<void>>>;
+diff --git a/frontend/src/lib/theme.ts b/frontend/src/lib/theme.ts
+index f1660e3..8534cfc 100644
+--- a/frontend/src/lib/theme.ts
++++ b/frontend/src/lib/theme.ts
+@@ -22,18 +22,6 @@ export function storedTheme(): Theme {
+   return "light";
+ }
+ 
+-/** Left-to-right order on the sidebar slider: position 0, 1, 2. */
+-export const THEME_ORDER: readonly Theme[] = ["light", "system", "dark"];
+-
+-export const THEME_LABELS: Record<Theme, string> = { light: "Light", system: "System", dark: "Dark" };
+-
+-export const themeToIndex = (theme: Theme): number => THEME_ORDER.indexOf(theme);
+-
+-/** Slider position -> theme. Anything out of range (or not a number) falls back to "system". */
+-export function indexToTheme(index: number): Theme {
+-  return THEME_ORDER[index] ?? "system";
+-}
+-
+ export interface ThemeSaverOptions {
+   /** Wait this long after the last change before saving, so a drag across the slider sends one request. */
+   delayMs: number;
+-- 
+2.43.0
+

@@ -1,9 +1,11 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { api, ApiError, query } from "./api";
 import { todayISO } from "./dates";
+import { createThemeSaver, storedTheme } from "./theme";
 import type {
-  Analytics, Dashboard, StudySession, Subject, Task, TaskFilters, User, UserSettings,
+  Analytics, Dashboard, StudySession, Subject, Task, TaskFilters, Theme, User, UserSettings,
 } from "./types";
 
 /* ---------- reading ---------- */
@@ -148,3 +150,36 @@ export const useChangePassword = () =>
     mutationFn: (data: { current_password: string; new_password: string }) =>
       api.post<void>("/auth/change-password", data),
   });
+
+/* ---------- theme (sidebar slider) ---------- */
+
+const THEME_SAVE_DELAY_MS = 400;
+const themeSavers = new WeakMap<QueryClient, (theme: Theme) => void>();
+
+/** One saver per query client, kept outside React so a pending save still goes out if the sidebar unmounts. */
+function themeSaverFor(client: QueryClient) {
+  let saver = themeSavers.get(client);
+  if (!saver) {
+    const setThemeInCache = (theme: Theme) =>
+      client.setQueryData<User | null>(["me"], (user) => (user ? { ...user, settings: { ...user.settings, theme } } : user));
+    saver = createThemeSaver({
+      delayMs: THEME_SAVE_DELAY_MS,
+      read: () => client.getQueryData<User | null>(["me"])?.settings.theme,
+      write: setThemeInCache,
+      persist: async (theme) => { await api.patch<User>("/settings", { theme }); },
+      onFail: (error) => {
+        if (error instanceof ApiError && error.status === 401) client.setQueryData(["me"], null);
+        else toast.error(error instanceof Error ? error.message : "Could not save the theme. Please try again.");
+      },
+    });
+    themeSavers.set(client, saver);
+  }
+  return saver;
+}
+
+/** The signed-in user's theme and a setter that applies instantly and saves in the background. */
+export function useTheme(): { theme: Theme; setTheme: (theme: Theme) => void } {
+  const client = useQueryClient();
+  const theme = useMe().data?.settings.theme ?? storedTheme();
+  return { theme, setTheme: themeSaverFor(client) };
+}

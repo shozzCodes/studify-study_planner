@@ -6,6 +6,7 @@ import * as React from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { Brand, APP_NAME, DEFAULT_TITLE } from "@/components/brand";
 import { NewMenu } from "@/components/new-menu";
+import { ThemeSlider } from "@/components/theme-slider";
 import { Button } from "@/components/ui/button";
 import { Drawer } from "@/components/ui/dialog";
 import { useAuth, useMe } from "@/lib/hooks";
@@ -45,6 +46,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           </NavLink>
         ))}
       </nav>
+      <ThemeSlider />
       <div className="flex items-center gap-2.5 rounded-lg border bg-card p-2">
         <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-[13px] font-semibold text-primary" aria-hidden>
           {name.charAt(0).toUpperCase()}

@@ -1,0 +1,476 @@
+diff --git a/coordination/CURRENT_STATUS.md b/coordination/CURRENT_STATUS.md
+index c18edea..4b470bb 100644
+--- a/coordination/CURRENT_STATUS.md
++++ b/coordination/CURRENT_STATUS.md
+@@ -1,6 +1,6 @@
+ # CURRENT STATUS
+ 
+-Last updated: 2026-12-09 by Agent-01
++Last updated: 2026-12-11
+ 
+ ## State
+ - Live app: FastAPI + Neon backend and React frontend are complete for the README feature list; focus timer recently added (patches 0001/0002 already applied).
+@@ -10,6 +10,8 @@ Last updated: 2026-12-09 by Agent-01
+ ## In progress
+ - TASK 01: Replace "Plan Session" with "Focus Timer". State: IMPLEMENTED in local commits, NOT YET TESTED against the real suites and NOT DEPLOYED. What was built, what was verified in the sandbox, and exactly what still must be run are in `coordination/TASK_01_replace_plan_session_with_focus_timer.md` (sections WHAT WAS BUILT, VERIFICATION, DEPLOY / SAFETY).
+ 
++- TASK 02: Sidebar Light/Dark switch (small, animated; System only on the Settings page). State: IMPLEMENTED on branch `task-02-theme-slider`, typecheck, unit tests and build pass, NOT YET run in a real browser or in `e2e/run_e2e.py`. Details and what to check: `TASK_02_sidebar_theme_slider.md`. Frontend only, no migration.
++
+ ## Open issues (found in review, unverified by running anything)
+ 1. Stale tests: `test_api.py` (SQLite-era `Settings(database_path=...)`), `test_frontend.py` (imports missing `FRONTEND_DIR`), `test_inspector.py`, and about 15 modules importing legacy layers (SQLite `test_db.py`, `test_task_repository.py`, etc.). `unittest discover` will likely fail or error. Confirm by running.
+ 2. Legacy dead code in backend and `frontend/app.js` / `style.css` (see CLAUDE.md). Decision pending (DECISIONS D-008).
+diff --git a/coordination/DECISIONS.md b/coordination/DECISIONS.md
+index 46a28b1..6b03805 100644
+--- a/coordination/DECISIONS.md
++++ b/coordination/DECISIONS.md
+@@ -17,3 +17,9 @@ D-001 to D-007 were inferred by Agent-01 from README and code comments, not from
+ - D-013 [APPLIED] A finished session can only be corrected in `subject_id`, `objective`, `actual_minutes` (dates, start time and timer length are fixed). Reason: it records something that happened.
+ - D-014 [APPLIED] Timers saved in the old format (before this change) are discarded on load, because their server-side session no longer exists after migration 002. Users with a timer running during deploy lose it.
+ - D-008 [PENDING, owner decision] Legacy layer (`backend/api|repository|services|models|structures|algorithms`, `frontend/app.js` and `style.css`) and the stale tests: delete, or keep as coursework? Agent recommendation: remove from the live repo (or move to an `archive/` folder) and fix or delete the tests that depend on it, after running the suite to confirm what fails.
++- D-015 [DECIDED by owner 2026-12-11, TASK 02] The theme slider has three positions (Light, System, Dark), the same set as the Settings page.
++- D-016 [APPLIED, TASK 02] The slider is a native range input. Keyboard and screen-reader behaviour come with it, and its `slider` role cannot clash with the Settings radios that the e2e test clicks by name.
++- D-017 [APPLIED, TASK 02] Theme changes are optimistic and saved 400 ms after the last change, with rollback and a toast on failure. The pending save lives outside React so closing the mobile drawer does not drop it.
++- D-018 [APPLIED, TASK 02] The Settings page theme control is unchanged. Both controls use `me.settings.theme`, so there is one source of truth and `App.tsx` `Gate` still applies the class.
++- D-019 [DECIDED by owner 2026-12-11, TASK 02 revision] The sidebar control is a small Light/Dark switch only. "System" is removed from the sidebar and stays on the Settings page. Supersedes D-015 and D-016 (three positions, native range input). A user whose saved theme is "System" sees the mode their device uses now; the first click saves an explicit Light or Dark. D-017 and D-018 still apply.
++
+diff --git a/coordination/HANDOVER.md b/coordination/HANDOVER.md
+index 5b3f9d0..8f1cd6a 100644
+--- a/coordination/HANDOVER.md
++++ b/coordination/HANDOVER.md
+@@ -1,12 +1,18 @@
+ # HANDOVER
+ 
+-Last updated: 2026-12-09 by Agent-01
++Last updated: 2026-12-11
+ 
+ ## What was done this session
+ - Analysed the GitIngest snapshot (backend, migrations, repos, routers, security, test harness, frontend core, focus timer, deploy config).
+ - Created `CLAUDE.md` and `coordination/*` (this folder).
+ - No application code was modified. Nothing was run (no repo checkout, no database access).
+ 
++## Update: TASK 02 implemented (2026-12-11), needs a browser check
++Sidebar theme control, frontend only. First built as a 3-position slider (D-015 to D-018), then revised the same day to a small Light/Dark switch with animation (D-019). Files: `lib/theme.ts`, `lib/hooks.ts`,
++`lib/theme.test.ts`, `components/theme-slider.tsx`, `components/app-shell.tsx`, both `run_e2e.py`. FIRST: apply on top of
++TASK 01, run `npm run typecheck && npm test && npm run build`, then `python e2e/run_e2e.py`, then look at the slider in a real browser
++(light, dark, desktop, mobile drawer). See `TASK_02_sidebar_theme_slider.md`.
++
+ ## Update: TASK 01 implemented (2026-12-10), needs verification
+ The code is written and committed locally (baseline commit rebuilt from the ingest + 4 phase commits). It was only partly verifiable in the sandbox. FIRST: apply it to the real repo, then run the checklist in `TASK_01_...md` under VERIFICATION. Do not deploy before backing up the database (migration 002 deletes planned sessions and drops a column).
+ 
+diff --git a/coordination/TASK_02_sidebar_theme_slider.md b/coordination/TASK_02_sidebar_theme_slider.md
+new file mode 100644
+index 0000000..112d7da
+--- /dev/null
++++ b/coordination/TASK_02_sidebar_theme_slider.md
+@@ -0,0 +1,70 @@
++# TASK 02: Theme slider in the sidebar
++
++> REVISED 2026-12-11: the control is now a small Light/Dark switch (see "Revision" at the end). Sections above describe the first version.
++
++Owner request (2026-12-11): put a theme changer slider in the side navbar. Plan first, then implement with the
++recommended options. Frontend only: no backend change, no migration.
++
++## Owner decisions (all = agent recommendation)
++1. Three positions: Light, System, Dark (matches the Settings page and the stored `Theme` type).
++2. Native `<input type="range">`, not a custom radio track. Reasons: free keyboard and screen-reader behaviour, and its
++   role is `slider`, so the e2e step `get_by_role("radio", name="Dark")` on the Settings page is not ambiguous.
++3. The Settings page control stays as it is. Both read and write the same `me.settings.theme`, so they stay in sync.
++4. Apply instantly, save in the background, roll back on failure.
++5. Built on top of the TASK 01 code (this ingest already contains it). Apply after TASK 01 is verified and merged.
++
++## Work split (three scoped workstreams, no shared files)
++- A, logic: `frontend/src/lib/theme.ts`, `frontend/src/lib/hooks.ts`, `frontend/src/lib/theme.test.ts`.
++- B, UI: `frontend/src/components/theme-slider.tsx`, slider styles in `frontend/src/index.css`.
++- C, integration: `frontend/src/components/app-shell.tsx`, `e2e/run_e2e.py` and `frontend/e2e/run_e2e.py`, `coordination/*`.
++
++## What was built
++- `theme.ts`: `THEME_ORDER` (light, system, dark), `THEME_LABELS`, `themeToIndex`, `indexToTheme` (out of range -> system),
++  and `createThemeSaver`, a pure optimistic + debounced saver (400 ms) with rollback.
++- `hooks.ts`: `useTheme()` returns `{ theme, setTheme }`. The saver lives outside React (one per query client) so a pending
++  save still goes out if the mobile drawer closes. It writes only the theme into the `["me"]` cache; `Gate` in `App.tsx`
++  already applies the class from that cache, so `App.tsx` is unchanged. A 401 on save clears the session like a query would.
++- `theme-slider.tsx`: label, current value, Sun and Moon icons, range 0..2, `aria-valuetext` = current theme.
++- `app-shell.tsx`: `<ThemeSlider />` between the nav and the user card. One placement covers the desktop sidebar and the drawer.
++- e2e: new steps in both runner copies (after the dark dashboard screenshot): value text, Light/Dark via `fill`, persistence after
++  reload, keyboard `Home`.
++
++## Verification
++Run in the sandbox:
++- `tsc --noEmit`: clean. `vitest run`: 57 pass (12 new, in `theme.test.ts`). `vite build`: OK (needed a placeholder for the
++  missing `shot-analytics.webp`, which was not in the text ingest; the placeholder was not committed).
++- Throwaway jsdom check of the real `ThemeSlider` + `useTheme` with a mocked API (not committed; the repo has no jsdom or
++  testing-library): labelled slider with min 0, max 2, step 1 and no `radio` roles; Dark applies at once and saves once with
++  body `{"theme":"dark"}` after 400 ms; a drag through System to Dark sends one save; a failed save (500) rolls the UI back and
++  shows the API error as a toast; unmounting before the delay still saves. All passed, stable over three runs.
++
++NOT run (no browser could be installed in the sandbox):
++- The new Playwright steps, and the whole `python e2e/run_e2e.py`. Run them first.
++- Visual check of the slider in Chrome, Firefox and Safari (the `::-webkit-` and `::-moz-` thumb/track styles are untested in a
++  real browser), light and dark, desktop and the mobile drawer.
++
++## Risks and notes
++- `app-shell.tsx` was also edited by TASK 01. Merge conflicts are possible if branches diverge.
++- `e2e/run_e2e.py` and `frontend/e2e/run_e2e.py` are different copies (the frontend one has extra title steps). Which is canonical?
++- Two quick changes inside 400 ms across a mount/unmount keep the older fallback; a failure then restores the theme from before
++  the first change. This is intended.
++- Not done, by design: the flash of the wrong theme before React loads (needs an external script because of the CSP), theme sync
++  between open tabs.
++
++## Revision (2026-12-11): small, Light/Dark only, animated
++Owner asked for a smaller, minimalist control with only Light and Dark (System removed from the sidebar only) and a switching animation.
++- `theme-slider.tsx` is now one `<button role="switch" aria-checked>` labelled "Dark mode": a 36x20 px pill with a 14 px thumb that
++  slides with a springy ease (300 ms) while the pill colour fades, and tiny 10 px Sun/Moon icons inside the thumb that turn and
++  fade over each other. Press feedback: thumb shrinks slightly. Pure Tailwind classes; the global reduced-motion rule turns the
++  animation off for users who ask for that. The custom range-input CSS in `index.css` was deleted.
++- Removed from `theme.ts`: `THEME_ORDER`, `THEME_LABELS`, `themeToIndex`, `indexToTheme` (and their 4 tests). `createThemeSaver` and
++  `useTheme` are unchanged. The Settings page still offers Light, Dark and System.
++- A user whose saved theme is "System" sees the switch ON or OFF according to the device (it follows OS changes live); one click
++  saves the opposite, explicit theme.
++- e2e steps in both runners now use `get_by_role("switch", name="Dark mode")`: click to Light, click to Dark, persists after reload,
++  Space key.
++- Verified: `tsc` clean, 53 unit tests pass, build OK and the generated CSS contains every class used. A throwaway jsdom check
++  (not committed) passed 7/7 three times: switch semantics, instant apply, one save with `{"theme":"dark"}`, toggling back,
++  System-on-dark-device shows ON and saves `light` on click, failed save rolls back to System with the error toast.
++- NOT verified: how it looks and animates in a real browser, and the Playwright steps (no browser in the sandbox).
++
+diff --git a/e2e/run_e2e.py b/e2e/run_e2e.py
+index 33c8af6..6bd34a3 100644
+--- a/e2e/run_e2e.py
++++ b/e2e/run_e2e.py
+@@ -204,6 +204,20 @@ def run():
+         expect(page.locator("html")).to_have_class(re.compile("dark")); step("theme persists after reload")
+         page.get_by_role("link", name="Dashboard").click(); page.wait_for_timeout(700)
+         page.screenshot(path=SHOTS + "/22-dashboard-dark.png", full_page=True)
++        # ---- sidebar dark-mode switch (Light/Dark only): instant, keyboard friendly, saved after a short pause
++        toggle = page.get_by_role("switch", name="Dark mode")
++        expect(toggle).to_have_attribute("aria-checked", "true")
++        toggle.click()
++        expect(page.locator("html")).not_to_have_class(re.compile("dark"))
++        expect(toggle).to_have_attribute("aria-checked", "false"); step("sidebar switch: Light applies instantly")
++        toggle.click()
++        expect(page.locator("html")).to_have_class(re.compile("dark")); step("sidebar switch: Dark applies instantly")
++        page.wait_for_timeout(900)          # the save is sent once the switch stops moving
++        page.reload(); page.wait_for_load_state("networkidle")
++        expect(page.get_by_role("switch", name="Dark mode")).to_have_attribute("aria-checked", "true"); step("sidebar switch: choice persists after reload")
++        page.get_by_role("switch", name="Dark mode").focus(); page.keyboard.press("Space")
++        expect(page.locator("html")).not_to_have_class(re.compile("dark")); step("sidebar switch: keyboard works")
++        page.wait_for_timeout(900)
+         page.get_by_role("link", name="Settings").click()
+         page.get_by_role("radio", name="Light").click()
+         page.get_by_role("radio", name="Sunday").click()
+diff --git a/frontend/e2e/run_e2e.py b/frontend/e2e/run_e2e.py
+index f0d2b87..4647236 100644
+--- a/frontend/e2e/run_e2e.py
++++ b/frontend/e2e/run_e2e.py
+@@ -205,6 +205,20 @@ def run():
+         expect(page.locator("html")).to_have_class(re.compile("dark")); step("theme persists after reload")
+         page.get_by_role("link", name="Dashboard").click(); page.wait_for_timeout(700)
+         page.screenshot(path=SHOTS + "/22-dashboard-dark.png", full_page=True)
++        # ---- sidebar dark-mode switch (Light/Dark only): instant, keyboard friendly, saved after a short pause
++        toggle = page.get_by_role("switch", name="Dark mode")
++        expect(toggle).to_have_attribute("aria-checked", "true")
++        toggle.click()
++        expect(page.locator("html")).not_to_have_class(re.compile("dark"))
++        expect(toggle).to_have_attribute("aria-checked", "false"); step("sidebar switch: Light applies instantly")
++        toggle.click()
++        expect(page.locator("html")).to_have_class(re.compile("dark")); step("sidebar switch: Dark applies instantly")
++        page.wait_for_timeout(900)          # the save is sent once the switch stops moving
++        page.reload(); page.wait_for_load_state("networkidle")
++        expect(page.get_by_role("switch", name="Dark mode")).to_have_attribute("aria-checked", "true"); step("sidebar switch: choice persists after reload")
++        page.get_by_role("switch", name="Dark mode").focus(); page.keyboard.press("Space")
++        expect(page.locator("html")).not_to_have_class(re.compile("dark")); step("sidebar switch: keyboard works")
++        page.wait_for_timeout(900)
+         page.get_by_role("link", name="Settings").click()
+         page.get_by_role("radio", name="Light").click()
+         page.get_by_role("radio", name="Sunday").click()
+diff --git a/frontend/src/components/app-shell.tsx b/frontend/src/components/app-shell.tsx
+index 5f39339..12a9b6c 100644
+--- a/frontend/src/components/app-shell.tsx
++++ b/frontend/src/components/app-shell.tsx
+@@ -6,6 +6,7 @@ import * as React from "react";
+ import { NavLink, Outlet, useLocation } from "react-router-dom";
+ import { Brand, APP_NAME, DEFAULT_TITLE } from "@/components/brand";
+ import { NewMenu } from "@/components/new-menu";
++import { ThemeSlider } from "@/components/theme-slider";
+ import { Button } from "@/components/ui/button";
+ import { Drawer } from "@/components/ui/dialog";
+ import { useAuth, useMe } from "@/lib/hooks";
+@@ -45,6 +46,7 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+           </NavLink>
+         ))}
+       </nav>
++      <ThemeSlider />
+       <div className="flex items-center gap-2.5 rounded-lg border bg-card p-2">
+         <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-[13px] font-semibold text-primary" aria-hidden>
+           {name.charAt(0).toUpperCase()}
+diff --git a/frontend/src/components/theme-slider.tsx b/frontend/src/components/theme-slider.tsx
+new file mode 100644
+index 0000000..58877fe
+--- /dev/null
++++ b/frontend/src/components/theme-slider.tsx
+@@ -0,0 +1,62 @@
++import { Moon, Sun } from "lucide-react";
++import { useSyncExternalStore } from "react";
++import { useTheme } from "@/lib/hooks";
++import { cn } from "@/lib/utils";
++
++const DARK_QUERY = "(prefers-color-scheme: dark)";
++
++function subscribeToSystemTheme(onChange: () => void) {
++  const media = window.matchMedia(DARK_QUERY);
++  media.addEventListener("change", onChange);
++  return () => media.removeEventListener("change", onChange);
++}
++const systemPrefersDark = () => window.matchMedia(DARK_QUERY).matches;
++
++/** One tiny icon inside the thumb; the inactive one fades out while turning and shrinking. */
++const iconClass = (active: boolean, turn: string) =>
++  cn("col-start-1 row-start-1 size-2.5 transition-all duration-300 ease-out",
++    active ? "rotate-0 scale-100 opacity-100" : `${turn} scale-50 opacity-0`);
++
++/**
++ * Compact Light/Dark switch for the sidebar. Only two choices here; "System" stays on the Settings page.
++ * A user whose theme is "System" sees whichever mode their device is using now, and the first click sets
++ * the opposite one explicitly.
++ */
++export function ThemeSlider({ className }: { className?: string }) {
++  const { theme, setTheme } = useTheme();
++  const systemDark = useSyncExternalStore(subscribeToSystemTheme, systemPrefersDark, () => false);
++  const isDark = theme === "dark" || (theme === "system" && systemDark);
++
++  return (
++    <button
++      type="button"
++      role="switch"
++      aria-checked={isDark}
++      onClick={() => setTheme(isDark ? "light" : "dark")}
++      className={cn(
++        "group flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
++        className,
++      )}
++    >
++      Dark mode
++      <span
++        aria-hidden
++        className={cn(
++          "relative h-5 w-9 shrink-0 rounded-full border transition-colors duration-300",
++          isDark ? "border-primary bg-primary" : "border-border bg-muted",
++        )}
++      >
++        <span
++          className={cn(
++            "absolute left-0.5 top-0.5 grid size-3.5 place-items-center rounded-full bg-white shadow-sm",
++            "transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-active:scale-90",
++            isDark ? "translate-x-4" : "translate-x-0",
++          )}
++        >
++          <Sun className={cn(iconClass(!isDark, "rotate-90"), "text-warning")} />
++          <Moon className={cn(iconClass(isDark, "-rotate-90"), "text-primary")} />
++        </span>
++      </span>
++    </button>
++  );
++}
+diff --git a/frontend/src/lib/hooks.ts b/frontend/src/lib/hooks.ts
+index 88e116e..f6e7b0c 100644
+--- a/frontend/src/lib/hooks.ts
++++ b/frontend/src/lib/hooks.ts
+@@ -1,9 +1,11 @@
+-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
++import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+ import { useEffect, useState } from "react";
++import { toast } from "sonner";
+ import { api, ApiError, query } from "./api";
+ import { todayISO } from "./dates";
++import { createThemeSaver, storedTheme } from "./theme";
+ import type {
+-  Analytics, Dashboard, StudySession, Subject, Task, TaskFilters, User, UserSettings,
++  Analytics, Dashboard, StudySession, Subject, Task, TaskFilters, Theme, User, UserSettings,
+ } from "./types";
+ 
+ /* ---------- reading ---------- */
+@@ -148,3 +150,36 @@ export const useChangePassword = () =>
+     mutationFn: (data: { current_password: string; new_password: string }) =>
+       api.post<void>("/auth/change-password", data),
+   });
++
++/* ---------- theme (sidebar slider) ---------- */
++
++const THEME_SAVE_DELAY_MS = 400;
++const themeSavers = new WeakMap<QueryClient, (theme: Theme) => void>();
++
++/** One saver per query client, kept outside React so a pending save still goes out if the sidebar unmounts. */
++function themeSaverFor(client: QueryClient) {
++  let saver = themeSavers.get(client);
++  if (!saver) {
++    const setThemeInCache = (theme: Theme) =>
++      client.setQueryData<User | null>(["me"], (user) => (user ? { ...user, settings: { ...user.settings, theme } } : user));
++    saver = createThemeSaver({
++      delayMs: THEME_SAVE_DELAY_MS,
++      read: () => client.getQueryData<User | null>(["me"])?.settings.theme,
++      write: setThemeInCache,
++      persist: async (theme) => { await api.patch<User>("/settings", { theme }); },
++      onFail: (error) => {
++        if (error instanceof ApiError && error.status === 401) client.setQueryData(["me"], null);
++        else toast.error(error instanceof Error ? error.message : "Could not save the theme. Please try again.");
++      },
++    });
++    themeSavers.set(client, saver);
++  }
++  return saver;
++}
++
++/** The signed-in user's theme and a setter that applies instantly and saves in the background. */
++export function useTheme(): { theme: Theme; setTheme: (theme: Theme) => void } {
++  const client = useQueryClient();
++  const theme = useMe().data?.settings.theme ?? storedTheme();
++  return { theme, setTheme: themeSaverFor(client) };
++}
+diff --git a/frontend/src/lib/theme.test.ts b/frontend/src/lib/theme.test.ts
+new file mode 100644
+index 0000000..df99c84
+--- /dev/null
++++ b/frontend/src/lib/theme.test.ts
+@@ -0,0 +1,89 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { createThemeSaver } from "./theme";
++import type { Theme } from "./types";
++
++describe("createThemeSaver", () => {
++  let shown: Theme | undefined;
++  let persist: ReturnType<typeof vi.fn<(theme: Theme) => Promise<void>>>;
++  let onFail: ReturnType<typeof vi.fn<(error: unknown) => void>>;
++  let change: (theme: Theme) => void;
++
++  beforeEach(() => {
++    vi.useFakeTimers();
++    shown = "light";
++    persist = vi.fn(async () => {});
++    onFail = vi.fn();
++    change = createThemeSaver({ delayMs: 400, read: () => shown, write: (t) => { shown = t; }, persist, onFail });
++  });
++  afterEach(() => vi.useRealTimers());
++
++  it("shows the new theme at once and saves it after the delay", async () => {
++    change("dark");
++    expect(shown).toBe("dark");
++    expect(persist).not.toHaveBeenCalled();
++    await vi.advanceTimersByTimeAsync(400);
++    expect(persist).toHaveBeenCalledOnce();
++    expect(persist).toHaveBeenCalledWith("dark");
++  });
++
++  it("sends one save for a quick drag across the slider", async () => {
++    change("system");
++    await vi.advanceTimersByTimeAsync(100);
++    change("dark");
++    await vi.advanceTimersByTimeAsync(400);
++    expect(persist).toHaveBeenCalledOnce();
++    expect(persist).toHaveBeenCalledWith("dark");
++  });
++
++  it("sends nothing when the slider ends back where it started", async () => {
++    change("dark");
++    change("light");
++    await vi.advanceTimersByTimeAsync(1000);
++    expect(shown).toBe("light");
++    expect(persist).not.toHaveBeenCalled();
++  });
++
++  it("ignores a change to the theme already shown", async () => {
++    change("light");
++    await vi.advanceTimersByTimeAsync(1000);
++    expect(persist).not.toHaveBeenCalled();
++  });
++
++  it("ignores changes when nobody is signed in", async () => {
++    shown = undefined;
++    change("dark");
++    await vi.advanceTimersByTimeAsync(1000);
++    expect(shown).toBeUndefined();
++    expect(persist).not.toHaveBeenCalled();
++  });
++
++  it("puts back the saved theme when the save fails, and reports it", async () => {
++    const boom = new Error("Network down");
++    persist.mockRejectedValueOnce(boom);
++    change("system");
++    change("dark");
++    await vi.advanceTimersByTimeAsync(400);
++    expect(shown).toBe("light");
++    expect(onFail).toHaveBeenCalledWith(boom);
++  });
++
++  it("does not undo a newer choice when an older save fails", async () => {
++    let fail: (e: Error) => void = () => {};
++    persist.mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = reject; }));
++    change("dark");
++    await vi.advanceTimersByTimeAsync(400);        // the save for "dark" is now in flight
++    change("system");                               // the user moves on
++    fail(new Error("late failure"));
++    await vi.advanceTimersByTimeAsync(0);
++    expect(shown).toBe("system");
++    expect(onFail).toHaveBeenCalledOnce();
++  });
++
++  it("starts a fresh round after a save has finished", async () => {
++    change("dark");
++    await vi.advanceTimersByTimeAsync(400);
++    change("light");
++    await vi.advanceTimersByTimeAsync(400);
++    expect(persist.mock.calls.map(([t]) => t)).toEqual(["dark", "light"]);
++  });
++});
+diff --git a/frontend/src/lib/theme.ts b/frontend/src/lib/theme.ts
+index 7060be1..8534cfc 100644
+--- a/frontend/src/lib/theme.ts
++++ b/frontend/src/lib/theme.ts
+@@ -21,3 +21,48 @@ export function storedTheme(): Theme {
+   }
+   return "light";
+ }
++
++export interface ThemeSaverOptions {
++  /** Wait this long after the last change before saving, so a drag across the slider sends one request. */
++  delayMs: number;
++  /** The theme currently shown, or undefined when nobody is signed in. */
++  read: () => Theme | undefined;
++  /** Show a theme at once (the UI follows this value). */
++  write: (theme: Theme) => void;
++  /** Save a theme on the server. */
++  persist: (theme: Theme) => Promise<void>;
++  /** Called after a failed save, once the previous theme has been put back. */
++  onFail: (error: unknown) => void;
++}
++
++/**
++ * Optimistic, debounced theme changes: the new theme shows immediately, the save is sent once the
++ * changes stop, and a failed save puts back the theme that was last known to be saved.
++ */
++export function createThemeSaver({ delayMs, read, write, persist, onFail }: ThemeSaverOptions) {
++  let fallback: Theme | null = null;
++  let timer: ReturnType<typeof setTimeout> | undefined;
++
++  return function change(next: Theme): void {
++    const current = read();
++    if (current === undefined || current === next) return;
++    if (fallback === null) fallback = current;
++    write(next);
++    clearTimeout(timer);
++
++    if (next === fallback) {       // changed back to what the server already has: nothing to save
++      fallback = null;
++      return;
++    }
++    timer = setTimeout(async () => {
++      const restore = fallback ?? current;
++      fallback = null;
++      try {
++        await persist(next);
++      } catch (error) {
++        if (read() === next) write(restore);   // skip if the user has already moved on to another theme
++        onFail(error);
++      }
++    }, delayMs);
++  };
++}

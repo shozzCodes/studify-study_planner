@@ -10,7 +10,7 @@ Last updated: 2026-12-11
 ## In progress
 - TASK 01: Replace "Plan Session" with "Focus Timer". State: IMPLEMENTED in local commits, NOT YET TESTED against the real suites and NOT DEPLOYED. What was built, what was verified in the sandbox, and exactly what still must be run are in `coordination/TASK_01_replace_plan_session_with_focus_timer.md` (sections WHAT WAS BUILT, VERIFICATION, DEPLOY / SAFETY).
 
-- TASK 02: Sidebar theme slider (Light, System, Dark). State: IMPLEMENTED on branch `task-02-theme-slider`, typecheck, unit tests and build pass, NOT YET run in a real browser or in `e2e/run_e2e.py`. Details and what to check: `TASK_02_sidebar_theme_slider.md`. Frontend only, no migration.
+- TASK 02: Sidebar Light/Dark switch (small, animated; System only on the Settings page). State: IMPLEMENTED on branch `task-02-theme-slider`, typecheck, unit tests and build pass, NOT YET run in a real browser or in `e2e/run_e2e.py`. Details and what to check: `TASK_02_sidebar_theme_slider.md`. Frontend only, no migration.
 
 ## Open issues (found in review, unverified by running anything)
 1. Stale tests: `test_api.py` (SQLite-era `Settings(database_path=...)`), `test_frontend.py` (imports missing `FRONTEND_DIR`), `test_inspector.py`, and about 15 modules importing legacy layers (SQLite `test_db.py`, `test_task_repository.py`, etc.). `unittest discover` will likely fail or error. Confirm by running.

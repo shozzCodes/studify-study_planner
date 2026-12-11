@@ -1,27 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createThemeSaver, indexToTheme, THEME_LABELS, THEME_ORDER, themeToIndex } from "./theme";
+import { createThemeSaver } from "./theme";
 import type { Theme } from "./types";
-
-describe("slider positions", () => {
-  it("runs light, system, dark from left to right", () => {
-    expect([...THEME_ORDER]).toEqual(["light", "system", "dark"]);
-    expect(THEME_ORDER.map(themeToIndex)).toEqual([0, 1, 2]);
-  });
-
-  it("round-trips every theme", () => {
-    for (const theme of THEME_ORDER) expect(indexToTheme(themeToIndex(theme))).toBe(theme);
-  });
-
-  it("falls back to system for positions outside the slider", () => {
-    expect(indexToTheme(-1)).toBe("system");
-    expect(indexToTheme(3)).toBe("system");
-    expect(indexToTheme(Number.NaN)).toBe("system");
-  });
-
-  it("has a label for every theme", () => {
-    for (const theme of THEME_ORDER) expect(THEME_LABELS[theme].length).toBeGreaterThan(0);
-  });
-});
 
 describe("createThemeSaver", () => {
   let shown: Theme | undefined;

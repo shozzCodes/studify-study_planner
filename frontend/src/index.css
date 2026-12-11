@@ -101,61 +101,6 @@
   input[type="date"], input[type="time"] { min-height: 2.25rem; }
 }
 
-/* Sidebar theme slider: a native range input, so keyboard and screen-reader behaviour come for free. */
-@layer components {
-  .theme-slider {
-    -webkit-appearance: none;
-    appearance: none;
-    height: 1.25rem;
-    background: transparent;
-    cursor: pointer;
-  }
-  .theme-slider::-webkit-slider-runnable-track {
-    height: 6px;
-    border-radius: 9999px;
-    background: var(--muted);
-    box-shadow: inset 0 0 0 1px var(--border);
-  }
-  .theme-slider::-moz-range-track {
-    height: 6px;
-    border-radius: 9999px;
-    background: var(--muted);
-    box-shadow: inset 0 0 0 1px var(--border);
-  }
-  .theme-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    margin-top: -5px;            /* centres the 16px thumb on the 6px track */
-    border: 2px solid var(--card);
-    border-radius: 9999px;
-    background: var(--primary);
-    box-shadow: 0 0 0 1px var(--primary);
-    transition: transform 0.12s ease-out, box-shadow 0.12s ease-out;
-  }
-  .theme-slider::-moz-range-thumb {
-    box-sizing: border-box;
-    width: 16px;
-    height: 16px;
-    border: 2px solid var(--card);
-    border-radius: 9999px;
-    background: var(--primary);
-    box-shadow: 0 0 0 1px var(--primary);
-    transition: transform 0.12s ease-out, box-shadow 0.12s ease-out;
-  }
-  .theme-slider:hover::-webkit-slider-thumb { transform: scale(1.1); }
-  .theme-slider:hover::-moz-range-thumb { transform: scale(1.1); }
-  /* The ring goes on the thumb, not the whole input, so it follows the handle. */
-  .theme-slider:focus-visible { outline: none; }
-  .theme-slider:focus-visible::-webkit-slider-thumb {
-    box-shadow: 0 0 0 1px var(--primary), 0 0 0 4px color-mix(in srgb, var(--ring) 40%, transparent);
-  }
-  .theme-slider:focus-visible::-moz-range-thumb {
-    box-shadow: 0 0 0 1px var(--primary), 0 0 0 4px color-mix(in srgb, var(--ring) 40%, transparent);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

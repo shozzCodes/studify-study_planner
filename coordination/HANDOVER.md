@@ -8,8 +8,8 @@ Last updated: 2026-12-11
 - No application code was modified. Nothing was run (no repo checkout, no database access).
 
 ## Update: TASK 02 implemented (2026-12-11), needs a browser check
-Sidebar theme slider, frontend only. Owner chose all recommended options (D-015 to D-018). Files: `lib/theme.ts`, `lib/hooks.ts`,
-`lib/theme.test.ts`, `components/theme-slider.tsx`, `components/app-shell.tsx`, `index.css`, both `run_e2e.py`. FIRST: apply on top of
+Sidebar theme control, frontend only. First built as a 3-position slider (D-015 to D-018), then revised the same day to a small Light/Dark switch with animation (D-019). Files: `lib/theme.ts`, `lib/hooks.ts`,
+`lib/theme.test.ts`, `components/theme-slider.tsx`, `components/app-shell.tsx`, both `run_e2e.py`. FIRST: apply on top of
 TASK 01, run `npm run typecheck && npm test && npm run build`, then `python e2e/run_e2e.py`, then look at the slider in a real browser
 (light, dark, desktop, mobile drawer). See `TASK_02_sidebar_theme_slider.md`.
 

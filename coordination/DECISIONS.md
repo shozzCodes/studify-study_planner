@@ -21,4 +21,5 @@ D-001 to D-007 were inferred by Agent-01 from README and code comments, not from
 - D-016 [APPLIED, TASK 02] The slider is a native range input. Keyboard and screen-reader behaviour come with it, and its `slider` role cannot clash with the Settings radios that the e2e test clicks by name.
 - D-017 [APPLIED, TASK 02] Theme changes are optimistic and saved 400 ms after the last change, with rollback and a toast on failure. The pending save lives outside React so closing the mobile drawer does not drop it.
 - D-018 [APPLIED, TASK 02] The Settings page theme control is unchanged. Both controls use `me.settings.theme`, so there is one source of truth and `App.tsx` `Gate` still applies the class.
+- D-019 [DECIDED by owner 2026-12-11, TASK 02 revision] The sidebar control is a small Light/Dark switch only. "System" is removed from the sidebar and stays on the Settings page. Supersedes D-015 and D-016 (three positions, native range input). A user whose saved theme is "System" sees the mode their device uses now; the first click saves an explicit Light or Dark. D-017 and D-018 still apply.
 

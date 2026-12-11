@@ -1,5 +1,7 @@
 # TASK 02: Theme slider in the sidebar
 
+> REVISED 2026-12-11: the control is now a small Light/Dark switch (see "Revision" at the end). Sections above describe the first version.
+
 Owner request (2026-12-11): put a theme changer slider in the side navbar. Plan first, then implement with the
 recommended options. Frontend only: no backend change, no migration.
 
@@ -48,3 +50,21 @@ NOT run (no browser could be installed in the sandbox):
   the first change. This is intended.
 - Not done, by design: the flash of the wrong theme before React loads (needs an external script because of the CSP), theme sync
   between open tabs.
+
+## Revision (2026-12-11): small, Light/Dark only, animated
+Owner asked for a smaller, minimalist control with only Light and Dark (System removed from the sidebar only) and a switching animation.
+- `theme-slider.tsx` is now one `<button role="switch" aria-checked>` labelled "Dark mode": a 36x20 px pill with a 14 px thumb that
+  slides with a springy ease (300 ms) while the pill colour fades, and tiny 10 px Sun/Moon icons inside the thumb that turn and
+  fade over each other. Press feedback: thumb shrinks slightly. Pure Tailwind classes; the global reduced-motion rule turns the
+  animation off for users who ask for that. The custom range-input CSS in `index.css` was deleted.
+- Removed from `theme.ts`: `THEME_ORDER`, `THEME_LABELS`, `themeToIndex`, `indexToTheme` (and their 4 tests). `createThemeSaver` and
+  `useTheme` are unchanged. The Settings page still offers Light, Dark and System.
+- A user whose saved theme is "System" sees the switch ON or OFF according to the device (it follows OS changes live); one click
+  saves the opposite, explicit theme.
+- e2e steps in both runners now use `get_by_role("switch", name="Dark mode")`: click to Light, click to Dark, persists after reload,
+  Space key.
+- Verified: `tsc` clean, 53 unit tests pass, build OK and the generated CSS contains every class used. A throwaway jsdom check
+  (not committed) passed 7/7 three times: switch semantics, instant apply, one save with `{"theme":"dark"}`, toggling back,
+  System-on-dark-device shows ON and saves `light` on click, failed save rolls back to System with the error toast.
+- NOT verified: how it looks and animates in a real browser, and the Playwright steps (no browser in the sandbox).
+

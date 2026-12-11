@@ -22,18 +22,6 @@ export function storedTheme(): Theme {
   return "light";
 }
 
-/** Left-to-right order on the sidebar slider: position 0, 1, 2. */
-export const THEME_ORDER: readonly Theme[] = ["light", "system", "dark"];
-
-export const THEME_LABELS: Record<Theme, string> = { light: "Light", system: "System", dark: "Dark" };
-
-export const themeToIndex = (theme: Theme): number => THEME_ORDER.indexOf(theme);
-
-/** Slider position -> theme. Anything out of range (or not a number) falls back to "system". */
-export function indexToTheme(index: number): Theme {
-  return THEME_ORDER[index] ?? "system";
-}
-
 export interface ThemeSaverOptions {
   /** Wait this long after the last change before saving, so a drag across the slider sends one request. */
   delayMs: number;

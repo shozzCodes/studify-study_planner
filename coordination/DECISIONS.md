@@ -17,3 +17,8 @@ D-001 to D-007 were inferred by Agent-01 from README and code comments, not from
 - D-013 [APPLIED] A finished session can only be corrected in `subject_id`, `objective`, `actual_minutes` (dates, start time and timer length are fixed). Reason: it records something that happened.
 - D-014 [APPLIED] Timers saved in the old format (before this change) are discarded on load, because their server-side session no longer exists after migration 002. Users with a timer running during deploy lose it.
 - D-008 [PENDING, owner decision] Legacy layer (`backend/api|repository|services|models|structures|algorithms`, `frontend/app.js` and `style.css`) and the stale tests: delete, or keep as coursework? Agent recommendation: remove from the live repo (or move to an `archive/` folder) and fix or delete the tests that depend on it, after running the suite to confirm what fails.
+- D-015 [DECIDED by owner 2026-12-11, TASK 02] The theme slider has three positions (Light, System, Dark), the same set as the Settings page.
+- D-016 [APPLIED, TASK 02] The slider is a native range input. Keyboard and screen-reader behaviour come with it, and its `slider` role cannot clash with the Settings radios that the e2e test clicks by name.
+- D-017 [APPLIED, TASK 02] Theme changes are optimistic and saved 400 ms after the last change, with rollback and a toast on failure. The pending save lives outside React so closing the mobile drawer does not drop it.
+- D-018 [APPLIED, TASK 02] The Settings page theme control is unchanged. Both controls use `me.settings.theme`, so there is one source of truth and `App.tsx` `Gate` still applies the class.
+

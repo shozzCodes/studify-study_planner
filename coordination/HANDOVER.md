@@ -1,11 +1,17 @@
 # HANDOVER
 
-Last updated: 2026-12-09 by Agent-01
+Last updated: 2026-12-11
 
 ## What was done this session
 - Analysed the GitIngest snapshot (backend, migrations, repos, routers, security, test harness, frontend core, focus timer, deploy config).
 - Created `CLAUDE.md` and `coordination/*` (this folder).
 - No application code was modified. Nothing was run (no repo checkout, no database access).
+
+## Update: TASK 02 implemented (2026-12-11), needs a browser check
+Sidebar theme slider, frontend only. Owner chose all recommended options (D-015 to D-018). Files: `lib/theme.ts`, `lib/hooks.ts`,
+`lib/theme.test.ts`, `components/theme-slider.tsx`, `components/app-shell.tsx`, `index.css`, both `run_e2e.py`. FIRST: apply on top of
+TASK 01, run `npm run typecheck && npm test && npm run build`, then `python e2e/run_e2e.py`, then look at the slider in a real browser
+(light, dark, desktop, mobile drawer). See `TASK_02_sidebar_theme_slider.md`.
 
 ## Update: TASK 01 implemented (2026-12-10), needs verification
 The code is written and committed locally (baseline commit rebuilt from the ingest + 4 phase commits). It was only partly verifiable in the sandbox. FIRST: apply it to the real repo, then run the checklist in `TASK_01_...md` under VERIFICATION. Do not deploy before backing up the database (migration 002 deletes planned sessions and drops a column).
